@@ -1,0 +1,35 @@
+services:
+  sable:
+    build: .
+    ports:
+      - "8787:8787"
+    environment:
+      NODE_ENV: production
+      PORT: 8787
+      HOST: 0.0.0.0
+      DATABASE_PATH: /data/sable.db
+      SABLE_ANALYST_NAME: ${SABLE_ANALYST_NAME:-Maya Chen}
+      WAZUH_MODE: ${WAZUH_MODE:-auto}
+      WAZUH_INDEXER_URL: ${WAZUH_INDEXER_URL:-}
+      WAZUH_INDEXER_USER: ${WAZUH_INDEXER_USER:-}
+      WAZUH_INDEXER_PASSWORD: ${WAZUH_INDEXER_PASSWORD:-}
+      WAZUH_API_URL: ${WAZUH_API_URL:-}
+      WAZUH_API_USER: ${WAZUH_API_USER:-}
+      WAZUH_API_PASSWORD: ${WAZUH_API_PASSWORD:-}
+      WAZUH_TLS_REJECT_UNAUTHORIZED: ${WAZUH_TLS_REJECT_UNAUTHORIZED:-true}
+      WAZUH_SYNC_LOOKBACK_HOURS: ${WAZUH_SYNC_LOOKBACK_HOURS:-24}
+      WAZUH_SYNC_LIMIT: ${WAZUH_SYNC_LIMIT:-25}
+      WAZUH_AR_BLOCK_COMMAND: ${WAZUH_AR_BLOCK_COMMAND:-firewall-drop}
+      WAZUH_AR_ISOLATE_COMMAND: ${WAZUH_AR_ISOLATE_COMMAND:-}
+      WAZUH_AR_TIMEOUT_SECONDS: ${WAZUH_AR_TIMEOUT_SECONDS:-600}
+      AI_PROVIDER: ${AI_PROVIDER:-auto}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com/v1}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
+      AI_TIMEOUT_MS: ${AI_TIMEOUT_MS:-30000}
+    volumes:
+      - sable-data:/data
+    restart: unless-stopped
+
+volumes:
+  sable-data:

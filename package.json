@@ -1,0 +1,28 @@
+{
+  "name": "sable",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sable — an AI SOC analyst on top of Wazuh",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c yellow,cyan \"npm run dev -w @sable/api\" \"npm run dev -w @sable/web\"",
+    "build": "npm run build -w @sable/web && npm run build -w @sable/api",
+    "start": "npm run start -w @sable/api",
+    "seed": "npm run seed -w @sable/api",
+    "test": "npm run test -w @sable/api",
+    "test:e2e": "npm run build && node scripts/e2e.mjs",
+    "typecheck": "npm run typecheck -w @sable/api && npm run typecheck -w @sable/web",
+    "screenshots": "node scripts/screenshots.mjs"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0",
+    "playwright": "^1.66.1",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

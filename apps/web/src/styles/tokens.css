@@ -1,0 +1,68 @@
+:root {
+  color-scheme: dark;
+
+  --font-sans: "Schibsted Grotesk Variable", "Schibsted Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Night-watch surfaces: deep pine ink with a bone reading colour. */
+  --bg-deep: #07100e;
+  --bg: #0b1512;
+  --surface: #0f1a17;
+  --surface-2: #14231f;
+  --surface-3: #1a2d27;
+  --surface-hover: #13221e;
+  --inset: #091310;
+  --line: #20322b;
+  --line-strong: #2e453c;
+  --line-soft: rgba(255, 255, 255, 0.055);
+
+  --text: #f2eee3;
+  --text-2: #b9c3ba;
+  --text-3: #94a39a;
+  --text-4: #7f9188;
+
+  /* Lamp amber is the product accent; iris is reserved for Sable's AI surfaces. */
+  --accent: #f5c56b;
+  --accent-strong: #ffd78a;
+  --accent-ink: #231806;
+  --accent-soft: rgba(245, 197, 107, 0.1);
+  --accent-line: rgba(245, 197, 107, 0.3);
+
+  --ai: #b9a8ff;
+  --ai-strong: #d5caff;
+  --ai-text: #cbbfff;
+  --ai-soft: rgba(185, 168, 255, 0.1);
+  --ai-line: rgba(185, 168, 255, 0.28);
+
+  --critical: #ff766a;
+  --critical-soft: rgba(255, 118, 106, 0.12);
+  --critical-line: rgba(255, 118, 106, 0.32);
+  --high: #ff9f6b;
+  --high-soft: rgba(255, 159, 107, 0.12);
+  --high-line: rgba(255, 159, 107, 0.3);
+  --medium: #e8d277;
+  --medium-soft: rgba(232, 210, 119, 0.12);
+  --medium-line: rgba(232, 210, 119, 0.28);
+  --low: #8ac2ab;
+  --low-soft: rgba(138, 194, 171, 0.12);
+  --low-line: rgba(138, 194, 171, 0.28);
+  --ok: #74d7ac;
+  --ok-soft: rgba(116, 215, 172, 0.12);
+  --ok-line: rgba(116, 215, 172, 0.28);
+  --info: #8fbde6;
+  --info-soft: rgba(143, 189, 230, 0.12);
+  --info-line: rgba(143, 189, 230, 0.28);
+  --neutral: #a7b3ac;
+  --neutral-soft: rgba(167, 179, 172, 0.1);
+  --neutral-line: rgba(167, 179, 172, 0.22);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+  --shadow-pop: 0 24px 64px rgba(0, 0, 0, 0.52), 0 4px 14px rgba(0, 0, 0, 0.34);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --sidebar-w: 244px;
+  --topbar-h: 60px;
+}
