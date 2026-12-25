@@ -158,9 +158,7 @@
       ],
       "no_match": [
         "l_ssh_ok_clean"
-      ],
-      "status": "UNTESTED",
-      "reason": "Windows EventChannel JSON is not decoded by wazuh-logtest; it only decodes for live Windows agent events. Trigger a harmless event on a Windows lab agent."
+      ]
     },
     "100822": {
       "match": [
@@ -173,9 +171,7 @@
       "no_match": [
         "l_ssh_fail",
         "l_ssh_fail"
-      ],
-      "status": "UNTESTED",
-      "reason": "Windows EventChannel JSON is not decoded by wazuh-logtest; it only decodes for live Windows agent events. Trigger a harmless event on a Windows lab agent."
+      ]
     },
     "100823": {
       "match": [
@@ -183,9 +179,7 @@
       ],
       "no_match": [
         "l_sudo_ls"
-      ],
-      "status": "UNTESTED",
-      "reason": "Windows EventChannel JSON is not decoded by wazuh-logtest; it only decodes for live Windows agent events. Trigger a harmless event on a Windows lab agent."
+      ]
     },
     "100824": {
       "match": [
@@ -193,9 +187,7 @@
       ],
       "no_match": [
         "l_sudo_cat_host"
-      ],
-      "status": "UNTESTED",
-      "reason": "Windows EventChannel JSON is not decoded by wazuh-logtest; it only decodes for live Windows agent events. Trigger a harmless event on a Windows lab agent."
+      ]
     },
     "100825": {
       "match": [
@@ -203,9 +195,7 @@
       ],
       "no_match": [
         "l_sudo_nginx"
-      ],
-      "status": "UNTESTED",
-      "reason": "Windows EventChannel JSON is not decoded by wazuh-logtest; it only decodes for live Windows agent events. Trigger a harmless event on a Windows lab agent."
+      ]
     },
     "100826": {
       "match": [
@@ -213,9 +203,7 @@
       ],
       "no_match": [
         "l_sudo_status_auditd"
-      ],
-      "status": "UNTESTED",
-      "reason": "Windows EventChannel JSON is not decoded by wazuh-logtest; it only decodes for live Windows agent events. Trigger a harmless event on a Windows lab agent."
+      ]
     },
     "100827": {
       "match": [
@@ -223,9 +211,7 @@
       ],
       "no_match": [
         "l_sudo_crontab_l"
-      ],
-      "status": "UNTESTED",
-      "reason": "Windows EventChannel JSON is not decoded by wazuh-logtest; it only decodes for live Windows agent events. Trigger a harmless event on a Windows lab agent."
+      ]
     },
     "100828": {
       "match": [
@@ -233,9 +219,7 @@
       ],
       "no_match": [
         "l_sudo_ls"
-      ],
-      "status": "UNTESTED",
-      "reason": "Windows EventChannel JSON is not decoded by wazuh-logtest; it only decodes for live Windows agent events. Trigger a harmless event on a Windows lab agent."
+      ]
     }
   }
 }
