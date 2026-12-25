@@ -1,10 +1,9 @@
 <group name="linux,sable,">
   <!-- Linux detections built on Wazuh 4.9 stock SSHD (5700-5760) and sudo (5400-5407) rules. -->
 
-  <rule id="100821" level="12">
+  <rule id="100821" level="12" timeframe="300">
     <if_sid>5715</if_sid>
     <if_matched_sid>5760</if_matched_sid>
-    <timeframe>300</timeframe>
     <description>SSH authentication succeeded after recent password failures.</description>
     <mitre>
       <id>T1078</id>

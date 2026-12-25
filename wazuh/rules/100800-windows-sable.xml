@@ -2,10 +2,9 @@
   <!-- Custom Linux/Windows detection rules for Sable. IDs 100800-100899 are reserved for this pack. -->
   <!-- These rules build on stock Wazuh 4.9 rules; they do not replace or edit built-ins. -->
 
-  <rule id="100801" level="12">
+  <rule id="100801" level="12" timeframe="600">
     <if_sid>60106</if_sid>
     <if_matched_sid>60122</if_matched_sid>
-    <timeframe>600</timeframe>
     <description>Windows logon succeeded after recent failed logon attempts for $(win.eventdata.targetUserName).</description>
     <mitre>
       <id>T1078</id>
