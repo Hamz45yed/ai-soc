@@ -200,7 +200,7 @@ All endpoints are JSON under `/api`. Errors return `{ "error": "...", "message":
 | `PORT` / `HOST` | `8787` / `0.0.0.0` | API listen address. |
 | `DATABASE_PATH` | `apps/api/data/sable.db` | SQLite file, or `:memory:` for tests. |
 | `CORS_ORIGIN` | unset | Comma-separated allow-list. Not needed when Vite proxies or Fastify serves the web app. |
-| `SABLE_ANALYST_NAME` | `Maya Chen` | Name stored with approvals in this single-analyst build. |
+| `SABLE_SESSION_TTL_HOURS` | `168` | Login session lifetime. First visit creates the admin account. |
 | `WAZUH_MODE` | `auto` | `auto`, `demo` or `live`. |
 | `WAZUH_INDEXER_URL` / `_USER` / `_PASSWORD` | unset | Enables Indexer ingestion. |
 | `WAZUH_API_URL` / `_USER` / `_PASSWORD` | unset | Enables agent sync and active response. |
@@ -237,7 +237,7 @@ Secrets stay in the API process. Nothing in `/api/integrations/wazuh` returns pa
 npm test
 ```
 
-The suite covers dashboard aggregation and filtering, alert detail and status updates, local and remote triage behavior, human-in-the-loop approve/reject flows, investigation creation, copilot answers and conversation persistence, demo sync and status, Wazuh config resolution, indexer-hit parsing, manager-agent mapping and API error handling. There are 26 tests across three files at the time of writing.
+The suite covers dashboard aggregation and filtering, alert detail and status updates, local and remote triage behavior, human-in-the-loop approve/reject flows, investigation creation, copilot answers and conversation persistence, demo sync and status, Wazuh config resolution, indexer-hit parsing, manager-agent mapping and API error handling. There are 47 API/unit tests across eight files at the time of writing.
 
 The browser suite drives the built app end to end in Chromium:
 
@@ -246,7 +246,7 @@ npx playwright install chromium   # once per machine
 npm run test:e2e
 ```
 
-It starts the production server on a throwaway SQLite database, resets the seed before every test, and fails on console errors, page errors, failed requests or unexpected HTTP responses. The 35 tests cover:
+It starts the production server on a throwaway SQLite database, resets the seed before every test, and fails on console errors, page errors, failed requests or unexpected HTTP responses. The 36 browser tests cover login/logout plus:
 
 - Overview KPIs, the 24h/7d shift tape and its keyboard tooltip, attention rows and case links
 - Alert queue pagination, verdict tabs, debounced search, filters, sorting, bulk status updates, AI triage, sync and keyboard row navigation
@@ -264,7 +264,7 @@ Run a subset with `node scripts/e2e.mjs --grep="alert detail"`. The GitHub Actio
 
 ## Security notes and limitations
 
-- **Single-analyst build.** There is no login, RBAC or per-user audit identity; `SABLE_ANALYST_NAME` labels decisions. Put Sable behind your SSO/reverse proxy before exposing it to a team or the internet.
+- **Local login, no SSO/RBAC yet.** First visit creates one admin account; approvals record that signed-in user. Put Sable behind SSO/reverse proxy before exposing it to a team or the internet.
 - **SQLite single node.** Good for a small SOC team or a demo; use a server database and job queue for multi-tenant or high-volume deployments.
 - **Not a Wazuh replacement.** Sable reads alerts/agents and can call active response; it does not ship or manage Wazuh rules, decoders or cluster configuration.
 - **Live Wazuh has no built-in mock server in this repo.** Verify Indexer field names against your Wazuh version; the parser handles the standard `rule`, `agent`, `data`, `full_log` and `@timestamp` fields and falls back gracefully when optional fields are absent.
@@ -277,7 +277,7 @@ Run a subset with `node scripts/e2e.mjs --grep="alert detail"`. The GitHub Actio
 
 Sable is designed as an operate-mode tool: a working SIEM first, expression second. The intent is a calm night-watch surface — deep pine ink, bone text, lamp amber for action and attention, iris reserved for Sable's AI contributions — with the signature **shift tape** on the overview and the **evidence rail** on alerts. Typography is Schibsted Grotesk for the interface and JetBrains Mono for telemetry and timestamps. Motion is limited to a page entrance, chart growth, a typing indicator and state transitions, and respects `prefers-reduced-motion`.
 
-See [`DESIGN.md`](DESIGN.md) for tokens and component notes.
+See [`DESIGN.md`](DESIGN.md) for tokens and component notes. Custom Wazuh rules and `wazuh-logtest` lab tests live in [`wazuh/`](wazuh/README.md).
 
 ## Third-party
 
