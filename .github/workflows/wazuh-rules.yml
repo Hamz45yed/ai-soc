@@ -46,5 +46,11 @@ jobs:
           sudo /var/ossec/bin/wazuh-analysisd -t 2>&1 | tee /tmp/analysisd-check.log
           if grep -qiE 'error|invalid' /tmp/analysisd-check.log; then exit 1; fi
 
+      - name: Start Wazuh manager daemons for logtest
+        run: |
+          sudo /var/ossec/bin/wazuh-control start
+          sleep 5
+          sudo /var/ossec/bin/wazuh-control status
+
       - name: Run wazuh-logtest samples
         run: sudo -E node wazuh/rules/tests/run-logtest.mjs
