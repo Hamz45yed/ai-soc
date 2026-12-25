@@ -1,4 +1,4 @@
-<img src="assets/icon.svg" width="64" height="64" alt="AI SOC project icon">
+﻿<img src="assets/icon.svg" width="64" height="64" alt="AI SOC project icon">
 
 # AI SOC — Sable
 
@@ -95,7 +95,7 @@ The UI always states which mode is active: a **Demo data** pill in the top bar a
 What a live sync does:
 
 - Authenticates to the Manager (`POST /security/user/authenticate`), reads `/agents`, and upserts the fleet.
-- Queries `wazuh-alerts-*/_search` in the Indexer for the last `WAZUH_SYNC_LOOKBACK_HOURS` (default 24), up to `WAZUH_SYNC_LIMIT` alerts per run.
+- Queries `wazuh-alerts-*/_search` in the Indexer for the last `WAZUH_SYNC_LOOKBACK_HOURS` (default 24), in pages of `WAZUH_SYNC_LIMIT` alerts and deduplicates until every new alert in the window is read.
 - Normalizes each Wazuh hit (rule, agent, MITRE tags, data, `full_log`) into an alert, skipping documents already ingested.
 - Triages new alerts with the configured AI engine and records every run in sync history.
 
@@ -103,7 +103,7 @@ What a live sync does:
 
 | Approved action | Live behavior |
 | --- | --- |
-| `block_ip` | If the target is an IPv4 address and `WAZUH_AR_BLOCK_COMMAND` is set, calls the Manager active-response API (`PUT /active-response?agents_list=<agent>`) with `[target, timeout]`. The command (default `firewall-drop`) must exist in the agent's `ossec.conf`. Domains and other indicators stay manual. |
+| `block_ip` | If the target is an IPv4 address, waits for a connected agent, refuses addresses on the never-block list (manager, gateway, DNS, admin, loopback/link-local), and calls the Manager active-response API (`PUT /active-response?agents_list=<agent>`) with the IP in `alert.data.srcip` (not `arguments`). Linux/macOS agents use `WAZUH_AR_BLOCK_COMMAND` (default `firewall-drop`); Windows agents use `WAZUH_AR_WINDOWS_BLOCK_COMMAND` (default stock `netsh`). Manager `failed_items` or an offline agent marks the action failed. Domains and non-IPv4 indicators stay manual. |
 | `isolate_host` | Stays a manual approval unless `WAZUH_AR_ISOLATE_COMMAND` names a custom active-response script configured in `ossec.conf`. |
 | Everything else | Recorded as an approved manual step for the analyst to complete in the console. |
 
@@ -129,7 +129,7 @@ AI_TIMEOUT_MS=30000
 
 - **Remote triage** asks the model for strict JSON (`verdict`, `confidence`, `summary`, `reasoning`, `recommendations`), validates it with Zod, strips unknown evidence references and clamps actions to the supported action kinds. If anything fails, the local engine takes over and labels the result as a fallback.
 - **Remote copilot** receives a compact JSON context (totals, queue, alert briefs, cases, agents) plus the recent conversation, and is instructed to cite only record IDs that exist. Citations are extracted server-side and linked in the UI.
-- **Local triage** (`sable-local-rules-v1`) uses transparent patterns such as successful login after failures, encoded PowerShell, LSASS/DCSync/Kerberoasting, piped remote scripts, cloud root logins, rootkit signals, container risk, approved config rollouts and scanner noise. It always links reasoning to evidence IDs and proposes evidence-backed actions.
+- **Local triage** (`sable-local-rules-v2`) decides only from Wazuh rule IDs, rule groups, rule levels and specific telemetry fields (for example `data.srcip`, `data.win.eventdata.commandLine`). Free-text log content such as "approved", "scanner" or "helpdesk" never marks an alert safe. It covers success-after-failures, encoded PowerShell, LSASS/DCSync/Kerberoasting, remote shell pipes, cloud root logins, ransomware staging, rootkits, container risk, account changes, persistence, structured approved changes and structured scanner noise, always linking reasoning to evidence IDs and proposed actions.
 - **Local copilot** answers queue, alert, case, fleet and shift-overview questions from the database with the same citation format. Follow-up questions can carry an alert or case as focus context.
 
 No API key is required to explore the product.
@@ -206,8 +206,11 @@ All endpoints are JSON under `/api`. Errors return `{ "error": "...", "message":
 | `WAZUH_API_URL` / `_USER` / `_PASSWORD` | unset | Enables agent sync and active response. |
 | `WAZUH_TLS_REJECT_UNAUTHORIZED` | `true` | Set `false` only for a lab with self-signed certificates. |
 | `WAZUH_SYNC_LOOKBACK_HOURS` | `24` | Clamped 1–168. |
-| `WAZUH_SYNC_LIMIT` | `25` | Clamped 1–200 alerts per sync. |
-| `WAZUH_AR_BLOCK_COMMAND` | `firewall-drop` | Empty disables automatic IPv4 blocking; approvals become manual. |
+| `WAZUH_SYNC_LIMIT` | `25` | Page size, clamped 1-200. Live sync walks every page until complete. |
+| `WAZUH_SYNC_INTERVAL_SECONDS` | `300` | Live-mode auto-sync interval in seconds (min 30, `0` disables). |
+| `WAZUH_AR_BLOCK_COMMAND` | `firewall-drop` | Block command for Linux/macOS agents. Empty disables it for them. |
+| `WAZUH_AR_WINDOWS_BLOCK_COMMAND` | `netsh` | Stock Windows block command. |
+| `SABLE_NEVER_BLOCK_IPS` / `_MANAGER_IPS` / `_GATEWAY_IPS` / `_DNS_IPS` / `_ADMIN_IPS` | unset | Never-block list: comma-separated IPs or CIDRs. Loopback, link-local, multicast, local interface and DNS server addresses are always protected. |
 | `WAZUH_AR_ISOLATE_COMMAND` | unset | Custom active-response command for isolation; unset keeps it manual. |
 | `WAZUH_AR_TIMEOUT_SECONDS` | `600` | Timeout argument passed to active response. |
 | `AI_PROVIDER` | `auto` | `auto`, `local` or `remote`. |
