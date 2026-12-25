@@ -23,9 +23,9 @@
   </rule>
 
   <rule id="100823" level="10">
-    <if_sid>5402,5407</if_sid>
-    <regex type="pcre2">(?i)COMMAND=.*\b(useradd|adduser|usermod|groupadd)\b</regex>
-    <description>Linux user or group account changed with sudo: $(log)</description>
+    <if_sid>5402,5403,5407</if_sid>
+    <field name="command" type="pcre2">(?i)\b(useradd|adduser|usermod|groupadd)\b</field>
+    <description>Linux user or group account changed with sudo: $(command)</description>
     <mitre>
       <id>T1136.001</id>
       <id>T1098</id>
@@ -34,9 +34,9 @@
   </rule>
 
   <rule id="100824" level="11">
-    <if_sid>5402,5407</if_sid>
-    <regex type="pcre2">(?i)COMMAND=.*\b(passwd|chpasswd|visudo|vipw)\b</regex>
-    <description>Linux credential or sudoers file changed with sudo.</description>
+    <if_sid>5402,5403,5407</if_sid>
+    <field name="command" type="pcre2">(?i)\b(passwd|chpasswd|visudo|vipw)\b</field>
+    <description>Linux credential or sudoers file changed with sudo: $(command)</description>
     <mitre>
       <id>T1548.003</id>
       <id>T1098</id>
@@ -45,8 +45,8 @@
   </rule>
 
   <rule id="100825" level="12">
-    <if_sid>5402,5407</if_sid>
-    <regex type="pcre2">(?i)COMMAND=.*((curl|wget)[^|]*\|\s*(sudo\s+)?(ba|z|da)?sh\b|bash\s+-i\s+>&\s*/dev/tcp/|\bnc\b[^;]*\s-e\s+)</regex>
+    <if_sid>5402,5403,5407</if_sid>
+    <field name="command" type="pcre2">(?i)((curl|wget)[^|]*\|\s*(sudo\s+)?(ba|z|da)?sh\b|bash\s+-i\s+>&\s*/dev/tcp/|\bnc\b[^;]*\s-e\s+)</field>
     <description>Suspicious shell command executed with sudo (remote pipe, reverse shell or netcat exec).</description>
     <mitre>
       <id>T1059.004</id>
@@ -55,9 +55,9 @@
   </rule>
 
   <rule id="100826" level="12">
-    <if_sid>5402,5407</if_sid>
-    <regex type="pcre2">(?i)COMMAND=.*(auditctl\s+-e\s+0|systemctl\s+(stop|disable|mask)\s+(auditd|wazuh-agent))</regex>
-    <description>Linux audit or Wazuh agent protection was disabled with sudo.</description>
+    <if_sid>5402,5403,5407</if_sid>
+    <field name="command" type="pcre2">(?i)(auditctl\s+-e\s+0|systemctl\s+(stop|disable|mask)\s+(auditd|wazuh-agent))</field>
+    <description>Linux audit or Wazuh agent protection was disabled with sudo: $(command)</description>
     <mitre>
       <id>T1562.001</id>
     </mitre>
@@ -65,9 +65,9 @@
   </rule>
 
   <rule id="100827" level="10">
-    <if_sid>5402,5407</if_sid>
-    <regex type="pcre2">(?i)COMMAND=.*(crontab\s+-e|crontab\s+/[^ ]+|/etc/cron\.[a-z/]|/etc/systemd/system/|/etc/rc\.local)</regex>
-    <description>Linux scheduled task or systemd persistence path modified with sudo.</description>
+    <if_sid>5402,5403,5407</if_sid>
+    <field name="command" type="pcre2">(?i)(crontab\s+-e|crontab\s+/[^ ]+|/etc/cron\.[a-z/]|/etc/systemd/system/|/etc/rc\.local)</field>
+    <description>Linux scheduled task or systemd persistence path modified with sudo: $(command)</description>
     <mitre>
       <id>T1053.003</id>
       <id>T1543.002</id>
@@ -76,9 +76,9 @@
   </rule>
 
   <rule id="100828" level="12">
-    <if_sid>5402,5407</if_sid>
-    <regex type="pcre2">(?i)COMMAND=.*(cat|less|more|cp|tar|base64|gzip)[^;]*(\s|/)(etc/shadow|etc/gshadow|root/\.ssh/id_)</regex>
-    <description>Linux credential file (/etc/shadow, /etc/gshadow or SSH private key) accessed with sudo.</description>
+    <if_sid>5402,5403,5407</if_sid>
+    <field name="command" type="pcre2">(?i)(cat|less|more|cp|tar|base64|gzip)[^;]*(\s|/)(etc/shadow|etc/gshadow|root/\.ssh/id_)</field>
+    <description>Linux credential file (/etc/shadow, /etc/gshadow or SSH private key) accessed with sudo: $(command)</description>
     <mitre>
       <id>T1003.008</id>
     </mitre>
