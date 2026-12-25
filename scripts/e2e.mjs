@@ -78,6 +78,10 @@ server.stderr.on("data", (chunk) => {
   serverLog += chunk.toString();
 });
 
+const E2E_USER = "maya";
+const E2E_PASSWORD = "Sable-Test-Password-1";
+const E2E_DISPLAY_NAME = "Maya Chen";
+
 async function waitForServer() {
   const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {
@@ -91,6 +95,24 @@ async function waitForServer() {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error(`Server did not become ready on ${BASE}:\n${serverLog}`);
+}
+
+async function ensureTestAccount() {
+  const status = await (await fetch(`${BASE}/api/auth/status`)).json();
+  if (!status.setupRequired) return;
+  const response = await fetch(`${BASE}/api/auth/setup`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: E2E_DISPLAY_NAME, username: E2E_USER, password: E2E_PASSWORD }),
+  });
+  assert.equal(response.status, 201, "test analyst account should be created");
+}
+
+async function loginContext(context) {
+  const response = await context.request.post(`${BASE}/api/auth/login`, {
+    data: { username: E2E_USER, password: E2E_PASSWORD },
+  });
+  assert.equal(response.status(), 200, "test analyst login should succeed");
 }
 
 /* --------------------------------- helpers -------------------------------- */
@@ -825,7 +847,7 @@ test("copilot: empty state, suggested question, citations and rail facts", async
   assert.equal(await page.locator(".suggestion-card").count(), 4);
   assert.equal(await page.locator(".rail-prompt").count(), 4);
   const rail = await page.locator(".copilot-rail").innerText();
-  for (const expected of ["Alerts", "36", "12 of 14", "sable-local-rules-v1", "Synthetic demo", "Last sync"]) {
+  for (const expected of ["Alerts", "36", "12 of 14", "sable-local-rules-v2", "Synthetic demo", "Last sync"]) {
     assert.ok(rail.includes(expected), `rail missing ${expected}`);
   }
   const send = page.getByRole("button", { name: "Send message" });
@@ -1260,6 +1282,44 @@ test("mobile: alert not-found page still fits the viewport", async ({ page, igno
   assert.ok(dims.scrollW <= dims.clientW + 1, `not-found overflows: ${dims.scrollW}px`);
 }, { mobile: true });
 
+test("auth: visitors must sign in, wrong passwords fail, login keeps the deep link and Sign out ends the session", async ({ page, ignoreHttp }) => {
+  ignoreHttp(401);
+  await page.goto(`${BASE}/alerts`, { waitUntil: "networkidle" });
+  await waitForRoute(page, "/login");
+  await expectText(page.locator(".login-card"), "Sign in to Sable");
+  assert.equal(await page.locator("h1").count(), 1);
+  assert.equal(await page.locator("main").count(), 1);
+  assert.equal(await page.locator(".login-card").getByLabel("Username").count(), 1);
+  assert.equal(await page.locator(".login-card").getByLabel("Password").count(), 1);
+
+  await page.locator(".login-card").getByLabel("Username").fill(E2E_USER);
+  await page.locator(".login-card").getByLabel("Password").fill("definitely-wrong-password");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expectText(page.locator(".login-error"), "Incorrect username or password.");
+  assert.equal(currentRoute(page), "/login");
+
+  await page.locator(".login-card").getByLabel("Password").fill(E2E_PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await waitForRoute(page, "/alerts");
+  await expectText(page.locator(".topbar__title"), "Alert queue");
+  await expectText(page.locator(".sidebar"), "Maya Chen");
+
+  await page.locator(".sidebar").getByRole("button", { name: "Sign out" }).click();
+  await waitForRoute(page, "/login");
+  await expectText(page.locator(".login-card"), "Sign in to Sable");
+
+  // The old session cookie is gone: protected pages bounce back to login.
+  await goto(page, "/wazuh");
+  await waitForRoute(page, "/login");
+
+  // Signing back in lands on the requested page.
+  await page.locator(".login-card").getByLabel("Username").fill(E2E_USER);
+  await page.locator(".login-card").getByLabel("Password").fill(E2E_PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await waitForRoute(page, "/wazuh");
+  await expectText(page.locator(".topbar__title"), "Wazuh integration");
+}, { anonymous: true });
+
 test("accessibility: every page has one h1, one main landmark and labelled controls", async ({ page, ignoreHttp }) => {
   ignoreHttp(404);
   const routes = [
@@ -1339,7 +1399,7 @@ test("api: validation, bounds, error shapes and SPA fallback", async ({ page, ig
   assert.equal(health.ai.live, false);
 
   const me = await apiJson(page, "/api/me");
-  assert.deepEqual(me, { name: "Maya Chen", initials: "MC", role: "Tier 2 SOC Analyst" });
+  assert.deepEqual(me, { username: "maya", name: "Maya Chen", initials: "MC", role: "Tier 2 SOC Analyst" });
 
   assert.equal((await apiJson(page, "/api/dashboard?range=bogus")).range, "24h");
   assert.equal((await apiJson(page, "/api/dashboard?range=7d")).tape.length, 7);
@@ -1374,7 +1434,7 @@ test("api: validation, bounds, error shapes and SPA fallback", async ({ page, ig
   const triage = (await apiSend(page, "POST", "/api/alerts/ALT-7015/triage")).alert;
   assert.equal(triage.verdict, "true_positive");
   const retriage = await apiSend(page, "POST", "/api/alerts/ALT-7015/triage");
-  assert.equal(retriage.engine, "sable-local-rules-v1");
+  assert.equal(retriage.engine, "sable-local-rules-v2");
 
   await apiSend(page, "POST", "/api/alerts/ALT-7001/recommendations/rec-7001-1/decision", {}, 400);
   await apiSend(page, "POST", "/api/alerts/ALT-0000/recommendations/rec-7001-1/decision", { decision: "approve" }, 404);
@@ -1383,7 +1443,8 @@ test("api: validation, bounds, error shapes and SPA fallback", async ({ page, ig
     decision: "approve",
     actor: "Night Shift Bot",
   });
-  assert.equal(decided.recommendation.decidedBy, "Night Shift Bot");
+  // The approver comes from the signed-in user, so a spoofed body actor is ignored.
+  assert.equal(decided.recommendation.decidedBy, "Maya Chen");
   assert.equal(decided.recommendation.status, "executed");
   await apiSend(page, "POST", "/api/alerts/ALT-7001/recommendations/rec-7001-1/decision", { decision: "reject" }, 409);
   const rejected = await apiSend(page, "POST", "/api/alerts/ALT-7001/recommendations/rec-7001-2/decision", { decision: "reject" });
@@ -1440,9 +1501,10 @@ test("api: validation, bounds, error shapes and SPA fallback", async ({ page, ig
   assert.equal(unknownApi.status(), 404);
   assert.equal((await unknownApi.json()).error, "not_found");
 
+  const apiCookie = (await page.context().cookies()).map((item) => `${item.name}=${item.value}`).join("; ");
   const malformed = await fetch(`${BASE}/api/copilot/chat`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", cookie: apiCookie },
     body: '{"message": ',
   });
   assert.equal(malformed.status, 400);
@@ -1450,7 +1512,7 @@ test("api: validation, bounds, error shapes and SPA fallback", async ({ page, ig
 
   const oversized = await fetch(`${BASE}/api/copilot/chat`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", cookie: apiCookie },
     body: JSON.stringify({ message: "x".repeat(300_000) }),
   });
   assert.equal(oversized.status, 413);
@@ -1473,6 +1535,7 @@ if (selected.length === 0) {
 }
 
 await waitForServer();
+await ensureTestAccount();
 const browser = await chromium.launch();
 const results = [];
 
@@ -1486,6 +1549,7 @@ for (const item of selected) {
     reducedMotion: item.reducedMotion ? "reduce" : "no-preference",
     permissions: ["clipboard-read", "clipboard-write"],
   });
+  if (item.anonymous !== true) await loginContext(context);
   const page = await context.newPage();
   const problems = { console: [], pageerror: [], failed: [], http: [] };
   const ignoredHttp = new Set();
@@ -1514,7 +1578,7 @@ for (const item of selected) {
 
   const started = Date.now();
   try {
-    await item.fn({ page, context, ignoreHttp, baseUrl: BASE });
+    await item.fn({ page, context, browser, ignoreHttp, baseUrl: BASE });
     const remaining = [
       ...problems.pageerror.map((value) => `pageerror: ${value}`),
       ...problems.console.map((value) => `console: ${value}`),

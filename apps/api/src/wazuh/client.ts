@@ -41,47 +41,63 @@ export class WazuhIndexerClient {
     return `Basic ${Buffer.from(`${user ?? ""}:${password ?? ""}`).toString("base64")}`;
   }
 
-  async searchAlerts(since: Date, limit: number, timeoutMs = 20_000): Promise<IndexerHit[]> {
+  /**
+   * Fetch one ascending page of alerts. Callers page from=0 upward until
+   * from >= total so a sync never silently drops alerts beyond the page size.
+   */
+  async searchAlertsPage(
+    since: Date,
+    until: Date,
+    from: number,
+    size: number,
+    timeoutMs = 20_000,
+  ): Promise<{ hits: IndexerHit[]; total: number }> {
     const { url } = this.config.indexer;
     if (!url) throw new Error("WAZUH_INDEXER_URL is not set");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await undiciFetch(
-        `${url}/wazuh-alerts-*/_search?size=${limit}&sort=@timestamp:desc`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "application/json",
-            Authorization: this.authHeader(),
-          },
-          body: JSON.stringify({
-            query: {
-              bool: {
-                filter: [
-                  { range: { "@timestamp": { gte: since.toISOString(), lte: new Date().toISOString() } } },
-                ],
-              },
-            },
-            sort: [{ "@timestamp": "desc" }],
-          }),
-          dispatcher: this.dispatcher,
-          signal: controller.signal,
+      const response = await undiciFetch(`${url}/wazuh-alerts-*/_search`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          Authorization: this.authHeader(),
         },
-      );
+        body: JSON.stringify({
+          from,
+          size,
+          track_total_hits: true,
+          query: {
+            bool: {
+              filter: [
+                { range: { "@timestamp": { gte: since.toISOString(), lte: until.toISOString() } } },
+              ],
+            },
+          },
+          sort: [{ "@timestamp": "asc" }],
+        }),
+        dispatcher: this.dispatcher,
+        signal: controller.signal,
+      });
       const body = await readBody(response);
       if (!response.ok) {
         throw new Error(describeHttpError(response.status, response.statusText, body));
       }
       const parsed = JSON.parse(body) as {
-        hits?: { hits?: Array<{ _index?: string; _id?: string; _source?: Record<string, unknown> }> };
+        hits?: {
+          total?: number | { value?: number };
+          hits?: Array<{ _index?: string; _id?: string; _source?: Record<string, unknown> }>;
+        };
       };
-      return (parsed.hits?.hits ?? []).map((hit) => ({
+      const totalRaw = parsed.hits?.total;
+      const total = typeof totalRaw === "number" ? totalRaw : totalRaw?.value ?? 0;
+      const hits = (parsed.hits?.hits ?? []).map((hit) => ({
         _index: hit._index ?? "wazuh-alerts",
         _id: hit._id ?? "",
         _source: hit._source ?? {},
       }));
+      return { hits, total };
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") {
         throw new Error(`Indexer request timed out after ${timeoutMs} ms`);
@@ -265,21 +281,54 @@ export class WazuhManagerClient {
     }
   }
 
+  /**
+   * Trigger a configured Wazuh active response.
+   *
+   * IP blocks carry the target in `alert.data.srcip` (what Wazuh's stock
+   * firewall-drop and Windows netsh scripts read) instead of `arguments`.
+   * Any `failed_items` returned by the Manager API is treated as a failure so
+   * the recommendation is not recorded as executed.
+   */
   async activeResponse(
     agentId: string,
     command: string,
-    args: string[],
+    options: { srcip?: string; arguments?: string[] } = {},
     timeoutMs = 10_000,
   ): Promise<{ message: string; raw: unknown }> {
-    const response = await this.request<{ data?: { affected_items?: unknown[]; total_affected_items?: number }; message?: string }>(
-      `/active-response?agents_list=${encodeURIComponent(agentId)}`,
-      {
-        method: "PUT",
-        body: { command, arguments: args, custom: false },
-      },
-      timeoutMs,
-    );
-    const affected = response.data?.total_affected_items ?? response.data?.affected_items?.length ?? 0;
+    const body: Record<string, unknown> = { command, custom: false };
+    if (options.srcip) body.alert = { data: { srcip: options.srcip } };
+    if (options.arguments?.length) body.arguments = options.arguments;
+
+    const response = await this.request<{
+      data?: {
+        affected_items?: unknown[];
+        total_affected_items?: number;
+        failed_items?: Array<{ id?: string; error?: { message?: string } | string }>;
+        total_failed_items?: number;
+      };
+      message?: string;
+      error?: number;
+    }>(`/active-response?agents_list=${encodeURIComponent(agentId)}`, { method: "PUT", body }, timeoutMs);
+
+    const data = response.data ?? {};
+    const affected = data.total_affected_items ?? data.affected_items?.length ?? 0;
+    const failedItems = data.failed_items ?? [];
+    const failed = data.total_failed_items ?? failedItems.length;
+    if (typeof response.error === "number" && response.error !== 0) {
+      throw new Error(response.message ?? `Wazuh active response error ${response.error}`);
+    }
+    if (failed > 0 || affected === 0) {
+      const detail = failedItems
+        .map((item) => {
+          const message = typeof item.error === "string" ? item.error : item.error?.message;
+          return [item.id, message].filter(Boolean).join(": ");
+        })
+        .filter(Boolean)
+        .join("; ");
+      throw new Error(
+        `Wazuh active response did not reach agent ${agentId} (${failed} failed, ${affected} affected)${detail ? ` — ${detail}` : ""}`,
+      );
+    }
     return {
       message: response.message ?? `Active response '${command}' accepted for agent ${agentId} (${affected} affected)`,
       raw: response,

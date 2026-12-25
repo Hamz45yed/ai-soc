@@ -2,6 +2,7 @@ import type {
   AlertDetail,
   AlertListResponse,
   AlertStatus,
+  AuthStatusResponse,
   ChatResponse,
   DashboardRange,
   DashboardResponse,
@@ -55,6 +56,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const message =
       (payload as { message?: string } | null)?.message ??
       `Request failed with HTTP ${response.status}`;
+    if (response.status === 401 && !path.startsWith("/api/auth/") && typeof window !== "undefined") {
+      window.dispatchEvent(new Event("sable:unauthorized"));
+    }
     throw new ApiError(response.status, message);
   }
   return payload as T;
@@ -93,7 +97,15 @@ export interface DecisionResponse {
 }
 
 export const api = {
-  me: (signal?: AbortSignal) => request<MeResponse>("/api/me", { signal }),
+  authStatus: (signal?: AbortSignal) => request<AuthStatusResponse>("/api/auth/status", { signal }),
+
+  setup: (payload: { name: string; username: string; password: string }) =>
+    request<{ user: MeResponse }>("/api/auth/setup", { method: "POST", body: JSON.stringify(payload) }),
+
+  login: (payload: { username: string; password: string }) =>
+    request<{ user: MeResponse }>("/api/auth/login", { method: "POST", body: JSON.stringify(payload) }),
+
+  logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
 
   health: (signal?: AbortSignal) =>
     request<{ ok: boolean; mode: "demo" | "live"; time: string }>("/api/health", { signal }),

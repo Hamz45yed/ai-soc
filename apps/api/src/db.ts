@@ -28,6 +28,15 @@ import type {
 
 export type DB = Database.Database;
 
+export interface UserRecord {
+  id: string;
+  username: string;
+  displayName: string;
+  role: string;
+  passwordHash: string;
+  createdAt: string;
+}
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_DB_PATH = path.resolve(here, "..", "data", "sable.db");
 
@@ -124,6 +133,24 @@ CREATE TABLE IF NOT EXISTS messages (
   FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, created_at);
+
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  display_name TEXT NOT NULL,
+  role TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 `;
 
 export function openDatabase(dbPath: string = process.env.DATABASE_PATH || DEFAULT_DB_PATH): DB {
@@ -422,12 +449,37 @@ export class Store {
     const row = this.getAlertRow(id);
     if (!row) return null;
     const existing = parseJson<Recommendation[]>(row.recommendations, []);
-    const decided = existing.filter((r) => r.status !== "pending");
-    const decidedIds = new Set(decided.map((r) => r.id));
-    const fresh = (assessment.recommendations ?? [])
-      .filter((r) => !decidedIds.has(r.id))
-      .map((r) => ({ ...r, status: "pending" as const, result: undefined }));
-    const next = [...decided, ...fresh];
+
+    // Re-triage must never drop work: decided and pending actions stay, and new
+    // recommendations are appended unless they describe an action that already
+    // exists. IDs are only an identifier — a new action that happens to reuse
+    // an old ID gets a unique suffix instead of being silently discarded.
+    const actionKey = (rec: Recommendation) =>
+      `${rec.kind}|${rec.target.trim().toLowerCase()}|${rec.title.trim().toLowerCase()}`;
+    const knownKeys = new Set(existing.map(actionKey));
+    const usedIds = new Set(existing.map((rec) => rec.id));
+    const added: Recommendation[] = [];
+    for (const rec of assessment.recommendations ?? []) {
+      const key = actionKey(rec);
+      if (knownKeys.has(key)) continue;
+      knownKeys.add(key);
+      let nextId = rec.id;
+      if (usedIds.has(nextId)) {
+        let suffix = 1;
+        while (usedIds.has(`${rec.id}-${suffix}`)) suffix += 1;
+        nextId = `${rec.id}-${suffix}`;
+      }
+      usedIds.add(nextId);
+      added.push({
+        ...rec,
+        id: nextId,
+        status: "pending",
+        result: undefined,
+        decidedAt: undefined,
+        decidedBy: undefined,
+      });
+    }
+    const next = [...existing, ...added];
     this.db
       .prepare(
         `UPDATE alerts SET verdict = ?, confidence = ?, summary = ?, reasoning = ?, recommendations = ?, updated_at = ? WHERE id = ?`,
@@ -442,6 +494,38 @@ export class Store {
         id,
       );
     return this.getAlert(id);
+  }
+
+  /**
+   * Atomically move a pending recommendation to `executing` before any side
+   * effect runs. A second concurrent approval sees `executing` and is rejected.
+   */
+  claimRecommendation(
+    alertId: string,
+    recId: string,
+    actor: string,
+    now: Date = new Date(),
+  ): { recommendation: Recommendation; claimed: boolean } | null {
+    return this.transaction(() => {
+      const row = this.getAlertRow(alertId);
+      if (!row) return null;
+      const recs = parseJson<Recommendation[]>(row.recommendations, []);
+      const index = recs.findIndex((rec) => rec.id === recId);
+      if (index === -1) return null;
+      if (recs[index].status !== "pending") {
+        return { recommendation: recs[index], claimed: false };
+      }
+      recs[index] = {
+        ...recs[index],
+        status: "executing",
+        decidedAt: now.toISOString(),
+        decidedBy: actor,
+      };
+      this.db
+        .prepare("UPDATE alerts SET recommendations = ?, updated_at = ? WHERE id = ?")
+        .run(JSON.stringify(recs), now.toISOString(), alertId);
+      return { recommendation: recs[index], claimed: true };
+    });
   }
 
   updateRecommendation(
@@ -745,5 +829,70 @@ export class Store {
       .prepare("SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC")
       .all(conversationId) as any[];
     return rows.map(rowToChatMessage);
+  }
+
+  /* ------------------------- users and sessions -------------------- */
+
+  countUsers(): number {
+    return (this.db.prepare("SELECT COUNT(*) AS count FROM users").get() as { count: number }).count;
+  }
+
+  createUser(input: { username: string; displayName: string; role: string; passwordHash: string }): UserRecord {
+    const user: UserRecord = {
+      id: `usr_${randomUUID().slice(0, 12)}`,
+      username: input.username,
+      displayName: input.displayName,
+      role: input.role,
+      passwordHash: input.passwordHash,
+      createdAt: new Date().toISOString(),
+    };
+    this.db
+      .prepare(
+        "INSERT INTO users (id, username, display_name, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run(user.id, user.username, user.displayName, user.role, user.passwordHash, user.createdAt);
+    return user;
+  }
+
+  private rowToUser(row: any): UserRecord {
+    return {
+      id: row.id,
+      username: row.username,
+      displayName: row.display_name,
+      role: row.role,
+      passwordHash: row.password_hash,
+      createdAt: row.created_at,
+    };
+  }
+
+  getUserByUsername(username: string): UserRecord | null {
+    const row = this.db.prepare("SELECT * FROM users WHERE username = ? COLLATE NOCASE").get(username) as any;
+    return row ? this.rowToUser(row) : null;
+  }
+
+  getUserById(id: string): UserRecord | null {
+    const row = this.db.prepare("SELECT * FROM users WHERE id = ?").get(id) as any;
+    return row ? this.rowToUser(row) : null;
+  }
+
+  createSession(tokenHash: string, userId: string, expiresAt: string): void {
+    this.db
+      .prepare("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)")
+      .run(tokenHash, userId, new Date().toISOString(), expiresAt);
+  }
+
+  getSession(tokenHash: string): { userId: string; expiresAt: string } | null {
+    const row = this.db
+      .prepare("SELECT user_id, expires_at FROM sessions WHERE token_hash = ?")
+      .get(tokenHash) as { user_id: string; expires_at: string } | undefined;
+    return row ? { userId: row.user_id, expiresAt: row.expires_at } : null;
+  }
+
+  deleteSession(tokenHash: string): void {
+    this.db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash);
+  }
+
+  deleteExpiredSessions(nowIso: string): void {
+    this.db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(nowIso);
   }
 }

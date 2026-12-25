@@ -1,0 +1,88 @@
+<group name="linux,sable,">
+  <!-- Linux detections built on Wazuh 4.9 stock SSHD (5700-5760) and sudo (5400-5407) rules. -->
+
+  <rule id="100821" level="12">
+    <if_sid>5715</if_sid>
+    <if_matched_sid>5760</if_matched_sid>
+    <timeframe>300</timeframe>
+    <description>SSH authentication succeeded after recent password failures.</description>
+    <mitre>
+      <id>T1078</id>
+      <id>T1110.001</id>
+    </mitre>
+    <group>authentication_success,brute_force,ssh,</group>
+  </rule>
+
+  <rule id="100822" level="10" frequency="5" timeframe="120" ignore="60">
+    <if_matched_sid>5760</if_matched_sid>
+    <same_source_ip />
+    <description>SSH brute force against existing accounts: repeated failed passwords from the same source.</description>
+    <mitre>
+      <id>T1110.001</id>
+    </mitre>
+    <group>authentication_failed,brute_force,ssh,</group>
+  </rule>
+
+  <rule id="100823" level="10">
+    <if_sid>5402,5407</if_sid>
+    <regex type="pcre2">(?i)COMMAND=.*\b(useradd|adduser|usermod|groupadd)\b</regex>
+    <description>Linux user or group account changed with sudo: $(log)</description>
+    <mitre>
+      <id>T1136.001</id>
+      <id>T1098</id>
+    </mitre>
+    <group>account_management,</group>
+  </rule>
+
+  <rule id="100824" level="11">
+    <if_sid>5402,5407</if_sid>
+    <regex type="pcre2">(?i)COMMAND=.*\b(passwd|chpasswd|visudo|vipw)\b</regex>
+    <description>Linux credential or sudoers file changed with sudo.</description>
+    <mitre>
+      <id>T1548.003</id>
+      <id>T1098</id>
+    </mitre>
+    <group>account_management,important_file_change,</group>
+  </rule>
+
+  <rule id="100825" level="12">
+    <if_sid>5402,5407</if_sid>
+    <regex type="pcre2">(?i)COMMAND=.*((curl|wget)[^|]*\|\s*(sudo\s+)?(ba|z|da)?sh\b|bash\s+-i\s+>&\s*/dev/tcp/|\bnc\b[^;]*\s-e\s+)</regex>
+    <description>Suspicious shell command executed with sudo (remote pipe, reverse shell or netcat exec).</description>
+    <mitre>
+      <id>T1059.004</id>
+    </mitre>
+    <group>suspicious_command,</group>
+  </rule>
+
+  <rule id="100826" level="12">
+    <if_sid>5402,5407</if_sid>
+    <regex type="pcre2">(?i)COMMAND=.*(auditctl\s+-e\s+0|systemctl\s+(stop|disable|mask)\s+(auditd|wazuh-agent))</regex>
+    <description>Linux audit or Wazuh agent protection was disabled with sudo.</description>
+    <mitre>
+      <id>T1562.001</id>
+    </mitre>
+    <group>defense_evasion,security_tool_disabled,</group>
+  </rule>
+
+  <rule id="100827" level="10">
+    <if_sid>5402,5407</if_sid>
+    <regex type="pcre2">(?i)COMMAND=.*(crontab\s+-e|crontab\s+/[^ ]+|/etc/cron\.[a-z/]|/etc/systemd/system/|/etc/rc\.local)</regex>
+    <description>Linux scheduled task or systemd persistence path modified with sudo.</description>
+    <mitre>
+      <id>T1053.003</id>
+      <id>T1543.002</id>
+    </mitre>
+    <group>persistence,</group>
+  </rule>
+
+  <rule id="100828" level="12">
+    <if_sid>5402,5407</if_sid>
+    <regex type="pcre2">(?i)COMMAND=.*(cat|less|more|cp|tar|base64|gzip)[^;]*(\s|/)(etc/shadow|etc/gshadow|root/\.ssh/id_)</regex>
+    <description>Linux credential file (/etc/shadow, /etc/gshadow or SSH private key) accessed with sudo.</description>
+    <mitre>
+      <id>T1003.008</id>
+    </mitre>
+    <group>credential_access,</group>
+  </rule>
+</group>

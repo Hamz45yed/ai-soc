@@ -527,7 +527,9 @@ export function AlertDetail() {
                     const Icon = actionIcon(rec.kind);
                     const busy = decidingRecId === rec.id;
                     const statusLabel =
-                      rec.status === "executed"
+                      rec.status === "executing"
+                        ? "Executing"
+                        : rec.status === "executed"
                         ? "Executed"
                         : rec.status === "approved"
                           ? "Approved"

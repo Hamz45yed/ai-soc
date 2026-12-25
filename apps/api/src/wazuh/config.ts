@@ -17,8 +17,10 @@ export interface WazuhConfig {
   tlsRejectUnauthorized: boolean;
   lookbackHours: number;
   syncLimit: number;
+  syncIntervalSeconds: number;
   activeResponse: {
     blockCommand: string | null;
+    windowsBlockCommand: string | null;
     isolateCommand: string | null;
     timeoutSeconds: number;
   };
@@ -64,8 +66,17 @@ export function resolveWazuhConfig(env: Record<string, string | undefined> = pro
     tlsRejectUnauthorized: (env.WAZUH_TLS_REJECT_UNAUTHORIZED ?? "true").toLowerCase() !== "false",
     lookbackHours: Math.max(1, Math.min(Number(env.WAZUH_SYNC_LOOKBACK_HOURS ?? 24) || 24, 168)),
     syncLimit: Math.max(1, Math.min(Number(env.WAZUH_SYNC_LIMIT ?? 25) || 25, 200)),
+    syncIntervalSeconds: (() => {
+      const raw = env.WAZUH_SYNC_INTERVAL_SECONDS;
+      if (raw === undefined || raw.trim() === "") return 300;
+      const n = Number(raw);
+      if (!Number.isFinite(n)) return 300;
+      if (n <= 0) return 0;
+      return Math.max(30, Math.min(Math.round(n), 86_400));
+    })(),
     activeResponse: {
       blockCommand: (env.WAZUH_AR_BLOCK_COMMAND ?? "firewall-drop").trim() || null,
+      windowsBlockCommand: (env.WAZUH_AR_WINDOWS_BLOCK_COMMAND ?? "netsh").trim() || null,
       isolateCommand: str(env.WAZUH_AR_ISOLATE_COMMAND),
       timeoutSeconds: Math.max(30, Number(env.WAZUH_AR_TIMEOUT_SECONDS ?? 600) || 600),
     },

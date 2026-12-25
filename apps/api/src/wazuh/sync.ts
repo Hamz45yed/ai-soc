@@ -85,39 +85,60 @@ export async function syncWazuh(
 
     const indexer = new WazuhIndexerClient(config);
     const since = new Date(now.getTime() - config.lookbackHours * 3_600_000);
-    const hits = await indexer.searchAlerts(since, config.syncLimit);
+    const until = now;
+    const pageSize = config.syncLimit;
+    const seenDocKeys = new Set<string>();
     const newAlerts: AlertDetail[] = [];
 
-    // Indexer returns newest first; ingest oldest first so the UI reads chronologically.
-    for (const hit of [...hits].reverse()) {
-      if (hit._id && store.alertExistsByDocId(hit._id)) continue;
-      const alert = parseIndexerHit(hit, now.toISOString());
+    // The Indexer returns oldest first and we walk every page. Using a fixed
+    // upper timestamp plus dedupe means new alerts arriving mid-sync are picked
+    // up next run and nothing older is skipped because of a per-run cap.
+    for (let from = 0; ; ) {
+      const page = await indexer.searchAlertsPage(since, until, from, pageSize);
+      if (page.hits.length === 0) break;
 
-      if (store.getAlertRow(alert.id)) {
-        let suffix = 1;
-        while (store.getAlertRow(`${alert.id}-${suffix}`)) suffix += 1;
-        alert.id = `${alert.id}-${suffix}`;
+      for (const hit of page.hits) {
+        const docKey = hit._id || alertIdForDoc(hit);
+        if (seenDocKeys.has(docKey)) continue;
+        seenDocKeys.add(docKey);
+        if (hit._id && store.alertExistsByDocId(hit._id)) continue;
+        const alert = parseIndexerHit(hit, now.toISOString());
+
+        if (store.getAlertRow(alert.id)) {
+          let suffix = 1;
+          while (store.getAlertRow(`${alert.id}-${suffix}`)) suffix += 1;
+          alert.id = `${alert.id}-${suffix}`;
+          // Recommendation IDs are derived from the alert ID; rebuild them.
+          alert.recommendations = alert.recommendations.map((rec, index) => ({
+            ...rec,
+            id: `rec-${alert.id}-auto-${index + 1}`,
+          }));
+        }
+
+        if (!knownAgents.has(alert.agentName)) {
+          const placeholder: WazuhAgent = {
+            id: alert.agentId,
+            name: alert.agentName,
+            ip: alert.agentIp,
+            os: { name: "Unknown", version: "", platform: "unknown" },
+            version: "unknown",
+            status: "connected",
+            groups: [],
+            lastSeen: now.toISOString(),
+            nodeName: "unknown",
+            registeredAt: now.toISOString(),
+          };
+          store.upsertAgent(placeholder);
+          knownAgents.set(placeholder.name, placeholder);
+        }
+
+        store.insertAlert(alert, hit._id || alertIdForDoc(hit));
+        newAlerts.push(alert);
       }
 
-      if (!knownAgents.has(alert.agentName)) {
-        const placeholder: WazuhAgent = {
-          id: alert.agentId,
-          name: alert.agentName,
-          ip: alert.agentIp,
-          os: { name: "Unknown", version: "", platform: "unknown" },
-          version: "unknown",
-          status: "connected",
-          groups: [],
-          lastSeen: now.toISOString(),
-          nodeName: "unknown",
-          registeredAt: now.toISOString(),
-        };
-        store.upsertAgent(placeholder);
-        knownAgents.set(placeholder.name, placeholder);
-      }
-
-      store.insertAlert(alert, hit._id || alertIdForDoc(hit));
-      newAlerts.push(alert);
+      from += page.hits.length;
+      if (page.total > 0 && from >= page.total) break;
+      if (page.hits.length < pageSize) break;
     }
 
     const alertsTriaged = await triageAlerts(store, ai, newAlerts);

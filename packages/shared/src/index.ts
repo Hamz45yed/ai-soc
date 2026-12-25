@@ -65,7 +65,7 @@ export interface Recommendation {
   description: string;
   target: string;
   risk: RiskLevel;
-  status: "pending" | "approved" | "rejected" | "executed" | "failed";
+  status: "pending" | "executing" | "approved" | "rejected" | "executed" | "failed";
   result?: string;
   decidedAt?: string;
   decidedBy?: string;
@@ -326,9 +326,16 @@ export interface SyncResponse {
 }
 
 export interface MeResponse {
+  username: string;
   name: string;
   initials: string;
   role: string;
+}
+
+export interface AuthStatusResponse {
+  setupRequired: boolean;
+  authenticated: boolean;
+  user: MeResponse | null;
 }
 
 export interface ApiError {

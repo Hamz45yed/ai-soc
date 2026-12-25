@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { api } from "../lib/api";
+import { useAuth } from "./AuthContext";
 import { useToast } from "./ToastContext";
 
 interface WorkspaceContextValue {
@@ -25,6 +26,7 @@ interface WorkspaceContextValue {
 }
 
 const DEFAULT_ME: MeResponse = {
+  username: "",
   name: "Maya Chen",
   initials: "MC",
   role: "Tier 2 SOC Analyst",
@@ -34,7 +36,8 @@ const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const { push } = useToast();
-  const [me, setMe] = useState<MeResponse>(DEFAULT_ME);
+  const { user } = useAuth();
+  const me = user ?? DEFAULT_ME;
   const [status, setStatus] = useState<WazuhStatusResponse | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -53,22 +56,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const controller = new AbortController();
-    api
-      .me(controller.signal)
-      .then((data) => setMe(data))
-      .catch(() => undefined);
-    refreshStatus();
-    return () => controller.abort();
-  }, [refreshStatus]);
+    if (!user) {
+      setStatus(null);
+      setStatusLoading(true);
+      return;
+    }
+    void refreshStatus();
+  }, [refreshStatus, user]);
 
   // Keep Wazuh presence fresh while the tab is open.
   useEffect(() => {
+    if (!user) return;
     const id = window.setInterval(() => {
       if (document.visibilityState === "visible") refreshStatus();
     }, 60_000);
     return () => window.clearInterval(id);
-  }, [refreshStatus]);
+  }, [refreshStatus, user]);
 
   const bumpVersion = useCallback(() => setVersion((value) => value + 1), []);
 

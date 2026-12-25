@@ -3,14 +3,16 @@ import {
   Inbox,
   LayoutDashboard,
   ListFilter,
+  LogOut,
   RadioTower,
   Sparkles,
   X,
 } from "lucide-react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
 import { api } from "../../lib/api";
 import { cn } from "../../lib/format";
 import { useAsync } from "../../lib/hooks";
+import { useAuth } from "../../state/AuthContext";
 import { useWorkspace } from "../../state/WorkspaceContext";
 import { Mark } from "../Mark";
 
@@ -21,6 +23,8 @@ interface SidebarProps {
 
 export function Sidebar({ open, onClose }: SidebarProps) {
   const { me, status, version } = useWorkspace();
+  const { logout } = useAuth();
+  const navigate = useNavigate();
 
   const counts = useAsync(
     async (signal) => {
@@ -107,6 +111,14 @@ export function Sidebar({ open, onClose }: SidebarProps) {
             <span className="user-chip__role">{me.role}</span>
           </div>
         </div>
+        <button
+          type="button"
+          className="signout-btn"
+          onClick={() => void logout().then(() => navigate("/login", { replace: true }))}
+        >
+          <LogOut size={15} aria-hidden="true" />
+          Sign out
+        </button>
       </div>
     </aside>
   );

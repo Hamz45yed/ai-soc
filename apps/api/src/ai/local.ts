@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type {
   ActionKind,
   AiAssessment,
@@ -8,16 +9,18 @@ import type {
 } from "@sable/shared";
 
 /**
- * Deterministic local triage engine.
+ * Deterministic local triage engine (v2).
  *
- * It is intentionally rule-based and transparent: no API key is required for
- * Sable to be useful on a fresh install. When an OpenAI-compatible model is
- * configured, the remote engine replaces this for new triage and re-triage.
+ * Decisions are based only on structured Wazuh fields: the rule ID, rule
+ * groups, rule level and specific telemetry fields such as data.srcip or
+ * data.win.eventdata.commandLine. Free-text log content (title, description,
+ * full_log, evidence prose) is never searched for words like "approved",
+ * "scanner" or "helpdesk" and cannot make an alert look safe.
  */
 
-export const LOCAL_TRIAGE_ENGINE = "sable-local-rules-v1";
+export const LOCAL_TRIAGE_ENGINE = "sable-local-rules-v2";
 
-interface Finding {
+export interface Finding {
   verdict: AiAssessment["verdict"];
   confidence: number;
   summary: string;
@@ -31,58 +34,169 @@ interface Finding {
   }>;
 }
 
-const IPV4 = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g;
+type Json = Record<string, unknown>;
 
-function collectHaystack(alert: AlertDetail): string {
-  return [
-    alert.title,
-    alert.description,
-    alert.ruleGroups.join(" "),
-    alert.mitre.map((m) => `${m.tactic} ${m.technique} ${m.id}`).join(" "),
-    JSON.stringify(alert.raw),
-    alert.evidence.map((e) => `${e.title} ${e.detail} ${e.indicator ?? ""}`).join(" "),
-  ]
-    .join(" ")
-    .toLowerCase();
+function record(value: unknown): Json {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {};
 }
 
-function extractIp(alert: AlertDetail): string | null {
-  const raw = JSON.stringify(alert.raw);
-  const rawMatch = /"(?:srcip|src_ip|source_ip|remote_ip)"\s*:\s*"([^"]+)"/i.exec(raw);
-  if (rawMatch) return rawMatch[1];
-  for (const item of alert.evidence) {
-    if (item.indicator && /^\d{1,3}(\.\d{1,3}){3}$/.test(item.indicator)) return item.indicator;
+function text(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return "";
+}
+
+function getPath(obj: unknown, path: string): unknown {
+  let current: unknown = obj;
+  for (const part of path.split(".")) {
+    const next = record(current)[part];
+    if (next === undefined) return undefined;
+    current = next;
   }
-  const text = `${alert.title} ${alert.description} ${alert.evidence.map((e) => e.detail).join(" ")}`;
-  const ips = text.match(IPV4) ?? [];
-  return ips.find((ip) => !ip.startsWith("10.") && !ip.startsWith("192.168.") && !ip.startsWith("127.")) ?? null;
+  return current;
 }
 
-function extractTargetUser(alert: AlertDetail): string | null {
-  const raw = JSON.stringify(alert.raw);
-  const match = /"(?:user|username|dstuser|target_user|account)"\s*:\s*"([^"]+)"/i.exec(raw);
-  if (match) return match[1].replace(/^.*\\\\/, "");
-  const text = `${alert.title} ${alert.description} ${alert.evidence.map((e) => e.detail).join(" ")}`;
-  const user = /\b(?:user|account|by)\s+([a-z][a-z0-9._-]{2,24})\b/i.exec(text);
-  return user ? user[1] : null;
+function numberValue(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && /^\d+$/.test(value.trim())) return Number(value.trim());
+  return null;
 }
 
-function decide(alert: AlertDetail, hay: string): Finding {
-  const ip = extractIp(alert);
-  const user = extractTargetUser(alert);
+function normalizeUser(value: string): string | null {
+  const clean = value.trim().replace(/^.*\\/, "");
+  return /^[A-Za-z0-9._@-]{2,64}$/.test(clean) ? clean : null;
+}
+
+export function looksLikeIp(value: string): boolean {
+  return /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(value.trim());
+}
+
+/** Structured view of one alert. Only fields from raw Wazuh data are used for decisions. */
+interface Features {
+  alert: AlertDetail;
+  ruleId: string;
+  level: number;
+  groups: Set<string>;
+  data: Json;
+  srcip: string | null;
+  user: string | null;
+  account: string | null;
+  command: string;
+  image: string;
+  parentImage: string;
+  eventId: number | null;
+  attempts: number | null;
+  pod: string;
+  file: string;
+}
+
+function field(features: Pick<Features, "data">, ...paths: string[]): string {
+  for (const path of paths) {
+    const value = text(getPath(features.data, path));
+    if (value) return value;
+  }
+  return "";
+}
+
+function extractFeatures(alert: AlertDetail): Features {
+  const raw = record(alert.raw);
+  const rule = record(raw.rule);
+  const data = record(raw.data);
+  const winEvent = record(getPath(data, "win.eventdata"));
+  const winSystem = record(getPath(data, "win.system"));
+  const groups = new Set(
+    [
+      ...alert.ruleGroups,
+      ...(Array.isArray(rule.groups) ? rule.groups.map(String) : []),
+    ].map((g) => g.trim().toLowerCase()),
+  );
+
+  const srcipRaw = field({ data }, "srcip", "src_ip", "source_ip", "win.eventdata.ipAddress", "win.eventdata.sourceIp");
+  const userRaw = field(
+    { data },
+    "user",
+    "dstuser",
+    "srcuser",
+    "win.eventdata.targetUserName",
+    "win.eventdata.subjectUserName",
+    "win.eventdata.user",
+  );
+  const accountRaw = field(
+    { data },
+    "account",
+    "win.eventdata.targetUserName",
+    "win.eventdata.memberName",
+    "win.eventdata.samAccountName",
+  );
+  const command = [
+    field({ data }, "commandLine", "win.eventdata.commandLine", "command", "win.eventdata.processCommandLine", "win.eventdata.scriptBlockText"),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const image = field({ data }, "image", "win.eventdata.image", "win.eventdata.newProcessName", "binary");
+  const parentImage = field({ data }, "parentImage", "win.eventdata.parentImage", "win.eventdata.parentProcessName");
+  const eventIdRaw =
+    numberValue(getPath(winSystem, "eventID")) ??
+    numberValue(getPath(data, "eventID")) ??
+    numberValue(getPath(winEvent, "eventID"));
+  const attempts =
+    numberValue(field({ data }, "attempts", "failures", "failedAttempts", "win.eventdata.failureCount")) ?? null;
+  const pod = field({ data }, "pod", "win.eventdata.pod", "kubernetes.pod");
+  const file = field({ data }, "file", "path", "win.eventdata.targetFilename", "syscheck.path");
+
+  return {
+    alert,
+    ruleId: String(alert.ruleId ?? rule.id ?? ""),
+    level: alert.ruleLevel || Number(rule.level ?? 0) || 0,
+    groups,
+    data,
+    srcip: looksLikeIp(srcipRaw) ? srcipRaw.trim() : null,
+    user: normalizeUser(userRaw),
+    account: normalizeUser(accountRaw),
+    command,
+    image,
+    parentImage,
+    eventId: eventIdRaw,
+    attempts,
+    pod,
+    file,
+  };
+}
+
+function has(features: Features, ...names: string[]): boolean {
+  return names.some((name) => features.groups.has(name));
+}
+
+function hasGroupPart(features: Features, part: string): boolean {
+  for (const group of features.groups) if (group.includes(part)) return true;
+  return false;
+}
+
+const ENCODED_FLAGS = /(?:^|\s)[-/](?:enc|encodedcommand|e)\s+[A-Za-z0-9+/=]{8,}|frombase64string|\s-w(?:indowstyle)?\s+(?:hidden|1)\b|\s-nop\b.*\s-enc\b|downloadstring|invoke-expression|\biex\s*\(/i;
+const REMOTE_PIPE = /\b(?:curl|wget)\b[^\n]{0,400}\|\s*(?:sudo\s+)?(?:sh|bash|zsh|ksh|dash)\b/i;
+const POWERSHELL_IMAGE = /(?:^|[\\/])(?:powershell|pwsh)(?:\.exe)?$/i;
+const MAIL_PARENT = /(?:^|[\\/])(?:outlook|winword|excel|powerpnt)\.exe$/i;
+
+function decide(features: Features): Finding {
+  const { alert, data, level } = features;
   const severity = alert.severity;
   const highSeverity = severity === "critical" || severity === "high";
+  const ip = features.srcip;
+  const user = features.user;
+  const web = has(features, "web", "accesslog", "waf", "httpd", "apache", "nginx");
 
   // 1. Successful authentication after a burst of failures.
-  if (
-    /(successful|accepted).*(ssh|login|password)/.test(hay) &&
-    /(failed|failure|brute|attempt)/.test(hay)
-  ) {
+  const successAuth = has(features, "authentication_success", "authentication_successful", "logon_success");
+  const failedAuthBurst =
+    has(features, "authentication_failed", "brute_force", "failed_login") ||
+    (features.attempts ?? 0) >= 5 ||
+    level >= 10;
+  if (successAuth && failedAuthBurst && (has(features, "sshd", "windows", "authentication", "syslog", "security") || features.attempts !== null)) {
     return {
       verdict: "true_positive",
       confidence: 93,
       kind: "credential-compromise",
-      summary: `Credential compromise is the most likely explanation on ${alert.agentName}. A successful remote login came right after repeated password failures, which fits brute force or credential stuffing rather than a user typo. Treat the account as compromised and cut off the source before it can be reused.`,
+      summary: `Credential compromise is the most likely explanation on ${alert.agentName}. Wazuh recorded a successful login after repeated authentication failures, which fits brute force or credential stuffing rather than a user typo. Treat the account as compromised and cut off the source before it can be reused.`,
       actions: [
         ...(ip
           ? [{ kind: "block_ip" as const, title: `Block ${ip}`, description: "Drop traffic from the source address at the perimeter and on the host.", target: ip, risk: "low" as const }]
@@ -96,12 +210,15 @@ function decide(alert: AlertDetail, hay: string): Finding {
     };
   }
 
-  // 2. Encoded or hidden PowerShell.
-  if (
-    /(powershell|pwsh)/.test(hay) &&
-    /(encodedcommand|-enc\b|base64|hidden|-w hidden|frombase64string)/.test(hay)
-  ) {
-    const fromMail = /(outlook|winword|excel|phish|attachment)/.test(hay);
+  // 2. Encoded or hidden PowerShell (rule groups + specific command/image fields).
+  const powershellContext =
+    has(features, "powershell", "ps_script", "powershell_script") ||
+    has(features, "sysmon", "windows", "process_creation") ||
+    hasGroupPart(features, "powershell");
+  const commandHasEncoded = ENCODED_FLAGS.test(features.command);
+  const imageIsPowerShell = POWERSHELL_IMAGE.test(features.image) || /powershell|pwsh/i.test(features.command);
+  if (powershellContext && imageIsPowerShell && commandHasEncoded) {
+    const fromMail = MAIL_PARENT.test(features.parentImage);
     return {
       verdict: "true_positive",
       confidence: fromMail ? 91 : 86,
@@ -117,8 +234,14 @@ function decide(alert: AlertDetail, hay: string): Finding {
     };
   }
 
-  // 3. Credential dumping / DCSync / Kerberoasting.
-  if (/lsass/.test(hay) && /(read|access|dump|handle|memory)/.test(hay)) {
+  // 3. Credential theft: LSASS memory access, DCSync, Kerberoasting.
+  const lsassTarget = field({ data }, "targetImage", "win.eventdata.targetImage", "win.eventdata.sourceImage");
+  if (
+    has(features, "lsass_access", "credential_dump") ||
+    (has(features, "credential_access") &&
+      has(features, "sysmon", "windows", "security") &&
+      (features.eventId === 10 || /lsass/i.test(lsassTarget)))
+  ) {
     return {
       verdict: "true_positive",
       confidence: 88,
@@ -134,7 +257,7 @@ function decide(alert: AlertDetail, hay: string): Finding {
     };
   }
 
-  if (/(dcsync|replication|dsreplication|getchanges)/.test(hay)) {
+  if (has(features, "dcsync", "directory_replication") || (has(features, "directory_services") && (features.eventId === 4662 || has(features, "security")))) {
     return {
       verdict: "true_positive",
       confidence: 91,
@@ -148,7 +271,7 @@ function decide(alert: AlertDetail, hay: string): Finding {
     };
   }
 
-  if (/(kerberoast|tgs|4769|rc4-hmac|service ticket)/.test(hay)) {
+  if (has(features, "kerberos", "kerberoast", "kerberoasting") && (features.eventId === 4769 || has(features, "tgs") || level >= 8)) {
     return {
       verdict: "suspicious",
       confidence: 76,
@@ -161,8 +284,8 @@ function decide(alert: AlertDetail, hay: string): Finding {
     };
   }
 
-  // 4. Remote script piped to a shell.
-  if (/(curl|wget)[^.]{0,120}(\|\s*(sudo\s+)?(sh|bash|zsh))/.test(hay) || /piped to (a )?shell/.test(hay)) {
+  // 4. Remote script piped directly to a shell (specific command field or rule group).
+  if (has(features, "remote_script", "curl_pipe_shell") || REMOTE_PIPE.test(features.command)) {
     return {
       verdict: "true_positive",
       confidence: 86,
@@ -178,8 +301,10 @@ function decide(alert: AlertDetail, hay: string): Finding {
     };
   }
 
-  // 5. Cloud root login without MFA.
-  if (/(aws|azure|gcp|cloudtrail|consolelogin)/.test(hay) && /(root|console|mfa)/.test(hay)) {
+  // 5. Cloud root / console login without MFA (provider group + structured event fields).
+  const cloudProvider = has(features, "aws", "cloudtrail", "azure", "azuread", "gcp", "gcp_audit");
+  const consoleEvent = /consolelogin|root_login|rootlogin/i.test(field({ data }, "eventName", "aws.eventName", "eventType"));
+  if (cloudProvider && (consoleEvent || has(features, "cloud_root", "cloud_authentication") || level >= 10)) {
     return {
       verdict: "suspicious",
       confidence: 80,
@@ -193,7 +318,7 @@ function decide(alert: AlertDetail, hay: string): Finding {
   }
 
   // 6. Potential ransomware staging.
-  if (/(ransom|\.locked|mass file rename|encrypted for impact|rename burst)/.test(hay)) {
+  if (has(features, "ransomware", "ransomware_staging")) {
     return {
       verdict: "suspicious",
       confidence: 72,
@@ -208,7 +333,7 @@ function decide(alert: AlertDetail, hay: string): Finding {
   }
 
   // 7. Rootkit signals.
-  if (/(rootkit|hidden process|hidden pid)/.test(hay)) {
+  if (has(features, "rootcheck", "rootkit")) {
     return {
       verdict: "suspicious",
       confidence: 62,
@@ -222,12 +347,12 @@ function decide(alert: AlertDetail, hay: string): Finding {
   }
 
   // 8. Container / Kubernetes risk.
-  if (/(privileged container|privileged pod|hostpid|hostpath)/.test(hay)) {
+  if (has(features, "container_runtime", "kubernetes", "container")) {
     return {
       verdict: "suspicious",
       confidence: 70,
-      kind: "privileged-container",
-      summary: `A privileged container ran on ${alert.agentName}, which breaks the cluster's least-privilege baseline. Confirm whether it belongs to an approved runbook before removing it.`,
+      kind: "container-risk",
+      summary: `A container event on ${alert.agentName}${features.pod ? ` (${features.pod})` : ""} breaks the cluster's least-privilege baseline or needs review. Confirm whether it belongs to an approved runbook before removing it.`,
       actions: [
         { kind: "escalate", title: "Confirm the workload with the platform team", description: "Ask whether the pod belongs to an approved debugging or maintenance runbook.", target: "Platform team", risk: "low" },
         { kind: "collect_forensics", title: "Capture the pod spec and runtime events", description: "Export the pod manifest, image digest and process tree.", target: alert.agentName, risk: "low" },
@@ -235,23 +360,45 @@ function decide(alert: AlertDetail, hay: string): Finding {
     };
   }
 
-  // 9. Defense evasion and configuration changes.
-  if (/(defender|real-time protection|antivirus).*(disabled|turned off|disable)/.test(hay)) {
-    const managed = /(ticket|it-onboard|management script|remediation|scheduled task from it|helpdesk)/.test(hay);
-    if (managed) {
-      return {
-        verdict: "false_positive",
-        confidence: 87,
-        kind: "managed-defender-change",
-        summary: `The security tooling change on ${alert.agentName} appears to come from an approved IT workflow. Keep it as a false positive only if the referenced ticket and script signature check out.`,
-        actions: [],
-      };
-    }
+  // 9. New accounts and admin-group changes.
+  if (has(features, "account_management", "user_creation", "admin_group_change")) {
+    const account = features.account ?? user;
+    return {
+      verdict: "suspicious",
+      confidence: 72,
+      kind: "account-change",
+      summary: `A local or domain account was created or changed on ${alert.agentName}. Confirm the requester and whether the new privileges are expected before dismissing it.`,
+      actions: [
+        ...(account
+          ? [{ kind: "disable_user" as const, title: `Review and disable ${account}`, description: "Confirm the account owner before disabling; preserve its creation event.", target: account, risk: "medium" as const }]
+          : []),
+        { kind: "escalate", title: "Confirm the change with the system owner", description: "Check the change record and who requested the account or group change.", target: "System owner", risk: "low" },
+        { kind: "collect_forensics", title: "Preserve account-change events", description: "Export the relevant security event IDs and parent process tree.", target: alert.agentName, risk: "low" },
+      ],
+    };
+  }
+
+  // 10. Persistence mechanisms.
+  if (has(features, "persistence", "scheduled_task", "startup_item")) {
+    return {
+      verdict: "suspicious",
+      confidence: 74,
+      kind: "persistence",
+      summary: `A persistence mechanism was created on ${alert.agentName}. Confirm the scheduled task, service or startup entry was installed by an approved process before removing it.`,
+      actions: [
+        { kind: "escalate", title: "Confirm the persistence change with the owner", description: "Ask whether the task, service or startup entry is expected.", target: "System owner", risk: "low" },
+        { kind: "collect_forensics", title: "Preserve the persistence artifact", description: "Export the scheduled task XML, service definition or startup item and its creator.", target: alert.agentName, risk: "low" },
+      ],
+    };
+  }
+
+  // 11. Defender / security tooling disabled (never auto-cleared by log text).
+  if (has(features, "defender", "antivirus_disabled", "security_tool_disabled")) {
     return {
       verdict: "suspicious",
       confidence: 72,
       kind: "defender-disabled",
-      summary: `Real-time protection was disabled on ${alert.agentName} without a clear management-script or ticket match. That is a common defense-evasion step before malware runs, so confirm who changed it.`,
+      summary: `A security protection setting was changed on ${alert.agentName}. That is a common defense-evasion step before malware runs, so confirm who changed it and whether a signed management script or change record explains it.`,
       actions: [
         { kind: "escalate", title: "Confirm the change with IT", description: "Ask whether an approved remediation script or ticket covers this host.", target: "IT service desk", risk: "low" },
         { kind: "collect_forensics", title: "Export the registry change and process tree", description: "Preserve the parent process, script hash and change timestamp.", target: alert.agentName, risk: "low" },
@@ -259,26 +406,17 @@ function decide(alert: AlertDetail, hay: string): Finding {
     };
   }
 
-  if (/(scanner|404 probe|internalasm|active scanning)/.test(hay)) {
+  // 12. File integrity / configuration changes.
+  if (has(features, "syscheck", "file_integrity", "fim")) {
+    const structuredApproval = has(features, "approved_change", "configuration_management");
     return {
-      verdict: "false_positive",
-      confidence: 90,
-      kind: "scanner-noise",
-      summary: `This looks like scanner or internet background noise on ${alert.agentName}. No successful access or exploit outcome is described, so it can be dismissed after a quick sanity check.`,
-      actions: [],
-    };
-  }
-
-  if (/(file integrity|checksum changed|config(uration)? changed|nginx)/.test(hay)) {
-    const approved = /(ansible|change ticket|change chg|approved|rollout|maintenance|configuration management)/.test(hay);
-    return {
-      verdict: approved ? "benign" : "suspicious",
-      confidence: approved ? 84 : 62,
+      verdict: structuredApproval ? "benign" : "suspicious",
+      confidence: structuredApproval ? 84 : 62,
       kind: "config-change",
-      summary: approved
-        ? `A file or configuration change on ${alert.agentName} lines up with an approved management rollout. Verify the change record, then treat it as benign.`
-        : `A file or configuration change on ${alert.agentName} has no clear approved change behind it. Confirm with the system owner before dismissing it.`,
-      actions: approved
+      summary: structuredApproval
+        ? `A file or configuration change on ${alert.agentName} carries the structured approved-change marker. Verify the change record, then treat it as benign.`
+        : `A file or configuration change on ${alert.agentName} has no structured approved-change marker. Confirm with the system owner before dismissing it.`,
+      actions: structuredApproval
         ? []
         : [
             { kind: "escalate", title: "Confirm the change with the system owner", description: "Ask whether a maintenance or deployment explains the diff.", target: "System owner", risk: "low" },
@@ -287,17 +425,29 @@ function decide(alert: AlertDetail, hay: string): Finding {
     };
   }
 
-  if (/(agent upgraded|agent.*behind|agent version|certificate expires|print spooler|account lockout)/.test(hay)) {
+  // 13. Scanner noise is safe only when a structured scanner rule/group produced it.
+  if (has(features, "internal_scanner", "scanner_noise", "authorized_scanner")) {
     return {
-      verdict: "benign",
-      confidence: 86,
-      kind: "hygiene",
-      summary: `This reads as routine hygiene or lifecycle noise on ${alert.agentName}, not malicious activity. Confirm the expected state and close it out.`,
+      verdict: "false_positive",
+      confidence: 90,
+      kind: "scanner-noise",
+      summary: `Wazuh matched a structured authorized-scanner marker on ${alert.agentName}. No successful access or exploit outcome is described, so it can be dismissed after a quick sanity check.`,
       actions: [],
     };
   }
 
-  if (/(vulnerab|cve-)/.test(hay)) {
+  // 14. Routine lifecycle / hygiene groups.
+  if (has(features, "agent_hygiene", "certificate_monitoring")) {
+    return {
+      verdict: "benign",
+      confidence: 86,
+      kind: "hygiene",
+      summary: `This alert comes from a routine hygiene or lifecycle group on ${alert.agentName}, not malicious activity. Confirm the expected state and close it out.`,
+      actions: [],
+    };
+  }
+
+  if (has(features, "vulnerability-detector", "vulnerability")) {
     return {
       verdict: "suspicious",
       confidence: 72,
@@ -309,12 +459,13 @@ function decide(alert: AlertDetail, hay: string): Finding {
     };
   }
 
-  if (/(sql injection|union select|xss|cross-site)/.test(hay)) {
+  // 15. Web attacks (rule group + level; no keyword search).
+  if (web && has(features, "attack", "web_attack", "waf", "sqli", "xss") && level >= 6) {
     return {
       verdict: "true_positive",
       confidence: 84,
       kind: "web-attack",
-      summary: `A web attack payload reached ${alert.agentName}. Confirm whether the request was blocked; if so, keep the evidence and block the source, otherwise escalate as a possible breach.`,
+      summary: `A web attack rule fired for traffic reaching ${alert.agentName}. Confirm whether the request was blocked; if so, keep the evidence and block the source, otherwise escalate as a possible breach.`,
       actions: [
         ...(ip ? [{ kind: "block_ip" as const, title: `Block ${ip}`, description: "Drop the attacking source at the edge.", target: ip, risk: "low" as const }] : []),
         { kind: "collect_forensics", title: "Export web and WAF logs", description: "Preserve the request and response around the payload.", target: alert.agentName, risk: "low" },
@@ -322,7 +473,7 @@ function decide(alert: AlertDetail, hay: string): Finding {
     };
   }
 
-  // Fallback: severity-aware suspicious/benign call.
+  // 16. Fallback: severity-aware call with no text heuristics.
   if (highSeverity) {
     return {
       verdict: "suspicious",
@@ -346,23 +497,31 @@ function decide(alert: AlertDetail, hay: string): Finding {
   };
 }
 
+function recommendationId(alertId: string, action: Finding["actions"][number], prefix: string): string {
+  const digest = createHash("sha1")
+    .update(`${action.kind}|${action.target}|${action.title}`.toLowerCase())
+    .digest("hex")
+    .slice(0, 10);
+  return `rec-${alertId}-${prefix}-${digest}`;
+}
+
 function buildRecommendations(alert: AlertDetail, finding: Finding): Recommendation[] {
-  return finding.actions.slice(0, 4).map((action, index) => ({
-    id: `rec-${alert.id}-auto-${index + 1}`,
+  return finding.actions.slice(0, 4).map((action) => ({
+    id: recommendationId(alert.id, action, "auto"),
     ...action,
     status: "pending",
   }));
 }
 
 export function localTriage(alert: AlertDetail): AiAssessment {
-  const hay = collectHaystack(alert);
-  const finding = decide(alert, hay);
+  const features = extractFeatures(alert);
+  const finding = decide(features);
   const evidenceIds = alert.evidence.map((item) => item.id);
   const e = (index: number) => evidenceIds[Math.min(index, Math.max(0, evidenceIds.length - 1))] ?? "E1";
 
   const reasoning: AiReasoning[] = [
     {
-      text: `Wazuh rule ${alert.ruleId} fired on ${alert.agentName}: ${alert.description}`,
+      text: `Wazuh rule ${alert.ruleId} (level ${features.level}) fired on ${alert.agentName}; rule groups: ${[...features.groups].join(", ") || "none"}.`,
       evidenceIds: [e(evidenceIds.length - 1)],
     },
   ];
@@ -373,7 +532,7 @@ export function localTriage(alert: AlertDetail): AiAssessment {
     });
   }
   reasoning.push({
-    text: `Pattern match: ${finding.kind.replace(/-/g, " ")}. ${finding.verdict === "suspicious" ? "Confirm with the owner before containing." : finding.verdict === "true_positive" ? "The evidence supports containment." : "No malicious outcome is evident."}`,
+    text: `Structured rule: ${finding.kind.replace(/-/g, " ")}. ${finding.verdict === "suspicious" ? "Confirm with the owner before containing." : finding.verdict === "true_positive" ? "The evidence supports containment." : "No malicious outcome is evident."}`,
     evidenceIds: evidenceIds.slice(0, 2),
   });
 
@@ -385,9 +544,4 @@ export function localTriage(alert: AlertDetail): AiAssessment {
     recommendations: buildRecommendations(alert, finding),
     engine: LOCAL_TRIAGE_ENGINE,
   };
-}
-
-/** Lightweight helper used in tests and by the sync pipeline. */
-export function looksLikeIp(value: string): boolean {
-  return /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(value);
 }

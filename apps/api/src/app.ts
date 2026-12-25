@@ -13,12 +13,26 @@ import type {
   WazuhAgent,
 } from "@sable/shared";
 import { decideRecommendation } from "./actions.js";
+import {
+  clearSessionCookie,
+  createSession,
+  DEFAULT_ROLE,
+  hashPassword,
+  parseCookies,
+  resolveSessionUser,
+  revokeSession,
+  SESSION_COOKIE,
+  sessionCookie,
+  toMe,
+  verifyPassword,
+} from "./auth.js";
 import { createAiEngine, type AiEngine } from "./ai/engine.js";
 import { generateCopilotReply } from "./copilot.js";
 import { buildDashboard } from "./dashboard.js";
 import { openDatabase, Store, type DB } from "./db.js";
 import { HttpError } from "./errors.js";
 import { ensureSeeded } from "./seed.js";
+import { buildProtectionConfig } from "./protection.js";
 import { resolveWazuhConfig, type WazuhConfig } from "./wazuh/config.js";
 import { buildWazuhStatus } from "./wazuh/status.js";
 import { syncWazuh } from "./wazuh/sync.js";
@@ -57,7 +71,22 @@ const AlertPatchSchema = z.object({
 
 const DecisionSchema = z.object({
   decision: z.enum(["approve", "reject"]),
-  actor: z.string().trim().min(1).max(120).optional(),
+});
+
+const SetupSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  username: z
+    .string()
+    .trim()
+    .min(3)
+    .max(40)
+    .regex(/^[A-Za-z0-9._-]+$/, "Username may only contain letters, numbers, dots, dashes and underscores"),
+  password: z.string().min(8).max(200),
+});
+
+const LoginSchema = z.object({
+  username: z.string().trim().min(1).max(80),
+  password: z.string().min(1).max(200),
 });
 
 const NewInvestigationSchema = z.object({
@@ -121,12 +150,33 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   const store = new Store(db);
   const ai = options.ai ?? createAiEngine(env);
   const wazuhConfig: WazuhConfig = resolveWazuhConfig(env);
+  const protection = buildProtectionConfig(env);
   const mode: "demo" | "live" = wazuhConfig.live ? "live" : "demo";
-  const actor = env.SABLE_ANALYST_NAME?.trim() || "Maya Chen";
+  const sessionTtlHours = Math.min(Math.max(Number(env.SABLE_SESSION_TTL_HOURS ?? 168) || 168, 1), 720);
+  const secureCookies = (env.SABLE_COOKIE_SECURE ?? "false").trim().toLowerCase() === "true";
 
   const app = Fastify({
     logger: options.logger ?? false,
     bodyLimit: 256 * 1024,
+  });
+
+  // Everything under /api requires a signed-in user except health and the auth
+  // endpoints themselves. Static files and the SPA shell stay public so the
+  // login screen can load.
+  const publicApi = new Set([
+    "/api/health",
+    "/api/auth/status",
+    "/api/auth/login",
+    "/api/auth/setup",
+    "/api/auth/logout",
+  ]);
+  app.addHook("onRequest", async (request, reply) => {
+    const cookies = parseCookies(request.headers.cookie);
+    request.user = resolveSessionUser(store, cookies[SESSION_COOKIE]);
+    const pathName = request.url.split("?")[0];
+    if (pathName.startsWith("/api/") && !publicApi.has(pathName) && !request.user) {
+      return reply.code(401).send({ error: "unauthorized", message: "Sign in to continue." });
+    }
   });
 
   const corsOrigin = env.CORS_ORIGIN?.trim();
@@ -149,6 +199,50 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     return reply.code(500).send({ error: "internal_error", message: "Something went wrong on the server." });
   });
 
+  /* ------------------------------- auth ------------------------------- */
+
+  app.get("/api/auth/status", async (request) => ({
+    setupRequired: store.countUsers() === 0,
+    authenticated: Boolean(request.user),
+    user: request.user,
+  }));
+
+  app.post("/api/auth/setup", async (request, reply) => {
+    const body = parseInput(SetupSchema, request.body ?? {});
+    if (store.countUsers() > 0) {
+      throw new HttpError(409, "Setup has already been completed. Sign in instead.");
+    }
+    const user = store.createUser({
+      username: body.username,
+      displayName: body.name,
+      role: DEFAULT_ROLE,
+      passwordHash: hashPassword(body.password),
+    });
+    const session = createSession(store, user.id, sessionTtlHours);
+    reply.header("set-cookie", sessionCookie(session.token, session.maxAgeSeconds, secureCookies));
+    return reply.code(201).send({ user: toMe(user) });
+  });
+
+  app.post("/api/auth/login", async (request, reply) => {
+    const body = parseInput(LoginSchema, request.body ?? {});
+    const row = store.getUserByUsername(body.username);
+    if (!row || !verifyPassword(body.password, row.passwordHash)) {
+      throw new HttpError(401, "Incorrect username or password.");
+    }
+    const session = createSession(store, row.id, sessionTtlHours);
+    reply.header("set-cookie", sessionCookie(session.token, session.maxAgeSeconds, secureCookies));
+    return { user: toMe(row) };
+  });
+
+  app.post("/api/auth/logout", async (request, reply) => {
+    const cookies = parseCookies(request.headers.cookie);
+    revokeSession(store, cookies[SESSION_COOKIE]);
+    reply.header("set-cookie", clearSessionCookie(secureCookies));
+    return { ok: true };
+  });
+
+  app.get("/api/me", async (request) => request.user);
+
   /* ------------------------------ health ------------------------------ */
 
   app.get("/api/health", async () => ({
@@ -156,17 +250,6 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     mode,
     ai: ai.status,
     time: new Date().toISOString(),
-  }));
-
-  app.get("/api/me", async () => ({
-    name: actor,
-    initials: actor
-      .split(/\s+/)
-      .map((part) => part[0])
-      .join("")
-      .slice(0, 2)
-      .toUpperCase(),
-    role: "Tier 2 SOC Analyst",
   }));
 
   /* ----------------------------- dashboard ---------------------------- */
@@ -230,7 +313,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       alertId: id,
       recId,
       decision: body.decision,
-      actor: body.actor ?? actor,
+      actor: request.user!.name,
+      protection,
     });
   });
 
@@ -264,7 +348,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         severity: alert.severity,
         verdict: brief.verdict,
         confidence: brief.confidence,
-        owner: body.owner || actor,
+        owner: body.owner || request.user!.name,
         mitre: alert.mitre,
         aiBrief: brief.aiBrief,
         nextSteps: brief.nextSteps,

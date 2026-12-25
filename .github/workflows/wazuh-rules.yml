@@ -1,0 +1,50 @@
+name: Wazuh rules lab test
+
+on:
+  push:
+    paths:
+      - "wazuh/**"
+      - ".github/workflows/wazuh-rules.yml"
+  pull_request:
+    paths:
+      - "wazuh/**"
+      - ".github/workflows/wazuh-rules.yml"
+  workflow_dispatch:
+
+jobs:
+  logtest:
+    name: wazuh-logtest (Wazuh manager 4.9.2)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Wazuh manager 4.9.2 (lab runner only)
+        run: |
+          curl -s https://packages.wazuh.com/key/GPG-KEY-WAZUH | sudo gpg --dearmor -o /usr/share/keyrings/wazuh.gpg
+          echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main" | sudo tee /etc/apt/sources.list.d/wazuh.list
+          sudo apt-get update
+          sudo apt-get install -y wazuh-manager=4.9.2-1
+
+      - name: Back up existing local rules and check for ID collisions
+        run: |
+          sudo cp -a /var/ossec/etc/rules "/tmp/wazuh-rules-backup-$(date +%s)"
+          echo "Checking custom rule IDs against built-in ruleset..."
+          for id in $(grep -ho 'rule id="[0-9]*"' wazuh/rules/*.xml | grep -o '[0-9]*'); do
+            if sudo grep -rq "id=\"$id\"" /var/ossec/ruleset/rules; then
+              echo "ID collision with built-in ruleset: $id"; exit 1
+            fi
+          done
+          echo "No built-in ID collisions."
+
+      - name: Load rules and validate configuration
+        run: |
+          sudo cp wazuh/rules/*.xml /var/ossec/etc/rules/
+          sudo /var/ossec/bin/wazuh-analysisd -t 2>&1 | tee /tmp/analysisd-check.log
+          if grep -qiE 'error|invalid' /tmp/analysisd-check.log; then exit 1; fi
+
+      - name: Run wazuh-logtest samples
+        run: sudo -E node wazuh/rules/tests/run-logtest.mjs

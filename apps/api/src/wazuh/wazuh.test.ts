@@ -25,6 +25,7 @@ describe("Wazuh adapter parsing", () => {
     expect(critical.agentName).toBe("jumphost-01");
     expect(critical.evidence).toHaveLength(2);
     expect(critical.evidence[1].indicator).toBe("185.220.101.47");
+    expect((critical.raw.data as { srcip: string }).srcip).toBe("185.220.101.47");
     expect(critical.mitre.some((item) => item.id === "T1078")).toBe(true);
     expect(critical.id).toMatch(/^ALT-\d{6}$/);
     expect(alertIdForDoc(base)).toBe(critical.id);
@@ -119,6 +120,20 @@ describe("Wazuh configuration", () => {
     expect(config.indexer.url).toBe("https://127.0.0.1:9200");
     expect(config.syncLimit).toBe(200);
     expect(config.lookbackHours).toBe(6);
+  });
+
+  it("configures auto-sync and the Windows active-response command", () => {
+    const config = resolveWazuhConfig({
+      WAZUH_SYNC_INTERVAL_SECONDS: "60",
+      WAZUH_AR_WINDOWS_BLOCK_COMMAND: "netsh",
+    });
+    expect(config.syncIntervalSeconds).toBe(60);
+    expect(config.activeResponse.windowsBlockCommand).toBe("netsh");
+    expect(config.activeResponse.blockCommand).toBe("firewall-drop");
+    expect(resolveWazuhConfig({}).syncIntervalSeconds).toBe(300);
+    expect(resolveWazuhConfig({ WAZUH_SYNC_INTERVAL_SECONDS: "0" }).syncIntervalSeconds).toBe(0);
+    expect(resolveWazuhConfig({ WAZUH_SYNC_INTERVAL_SECONDS: "1" }).syncIntervalSeconds).toBe(30);
+    expect(resolveWazuhConfig({ WAZUH_AR_WINDOWS_BLOCK_COMMAND: "  " }).activeResponse.windowsBlockCommand).toBeNull();
   });
 
   it("never treats demo mode as live even when credentials exist", () => {
