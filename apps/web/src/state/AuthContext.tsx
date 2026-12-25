@@ -15,7 +15,7 @@ interface AuthContextValue {
   setupRequired: boolean;
   user: MeResponse | null;
   login: (username: string, password: string) => Promise<void>;
-  setup: (name: string, username: string, password: string) => Promise<void>;
+  setup: (name: string, username: string, password: string, setupCode: string) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -52,8 +52,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState({ loading: false, setupRequired: false, user: response.user });
   }, []);
 
-  const setup = useCallback(async (name: string, username: string, password: string) => {
-    const response = await api.setup({ name, username, password });
+  const setup = useCallback(async (name: string, username: string, password: string, setupCode: string) => {
+    const response = await api.setup({ name, username, password, setupCode });
     setState({ loading: false, setupRequired: false, user: response.user });
   }, []);
 

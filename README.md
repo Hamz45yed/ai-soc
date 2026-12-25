@@ -200,7 +200,8 @@ All endpoints are JSON under `/api`. Errors return `{ "error": "...", "message":
 | `PORT` / `HOST` | `8787` / `0.0.0.0` | API listen address. |
 | `DATABASE_PATH` | `apps/api/data/sable.db` | SQLite file, or `:memory:` for tests. |
 | `CORS_ORIGIN` | unset | Comma-separated allow-list. Not needed when Vite proxies or Fastify serves the web app. |
-| `SABLE_SESSION_TTL_HOURS` | `168` | Login session lifetime. First visit creates the admin account. |
+| `SABLE_SESSION_TTL_HOURS` | `168` | Login session lifetime. On first visit, create the admin account with the one-time setup code printed to the server console. |
+| `SABLE_LOGIN_MAX_ATTEMPTS` / `_WINDOW_SECONDS` / `_LOCKOUT_SECONDS` | `5` / `900` / `900` | Failed-login limit per IP + username, window and lockout duration. |
 | `WAZUH_MODE` | `auto` | `auto`, `demo` or `live`. |
 | `WAZUH_INDEXER_URL` / `_USER` / `_PASSWORD` | unset | Enables Indexer ingestion. |
 | `WAZUH_API_URL` / `_USER` / `_PASSWORD` | unset | Enables agent sync and active response. |
@@ -267,7 +268,7 @@ Run a subset with `node scripts/e2e.mjs --grep="alert detail"`. The GitHub Actio
 
 ## Security notes and limitations
 
-- **Local login, no SSO/RBAC yet.** First visit creates one admin account; approvals record that signed-in user. Put Sable behind SSO/reverse proxy before exposing it to a team or the internet.
+- **Local login, no SSO/RBAC yet.** First run prints a one-time setup code to the server console; use it to create the admin account. Failed logins are throttled (`SABLE_LOGIN_*`), and approvals record the signed-in user. Put Sable behind SSO/reverse proxy before exposing it to a team or the internet.
 - **SQLite single node.** Good for a small SOC team or a demo; use a server database and job queue for multi-tenant or high-volume deployments.
 - **Not a Wazuh replacement.** Sable reads alerts/agents and can call active response; it does not ship or manage Wazuh rules, decoders or cluster configuration.
 - **Live Wazuh has no built-in mock server in this repo.** Verify Indexer field names against your Wazuh version; the parser handles the standard `rule`, `agent`, `data`, `full_log` and `@timestamp` fields and falls back gracefully when optional fields are absent.
@@ -280,7 +281,9 @@ Run a subset with `node scripts/e2e.mjs --grep="alert detail"`. The GitHub Actio
 
 Sable is designed as an operate-mode tool: a working SIEM first, expression second. The intent is a calm night-watch surface — deep pine ink, bone text, lamp amber for action and attention, iris reserved for Sable's AI contributions — with the signature **shift tape** on the overview and the **evidence rail** on alerts. Typography is Schibsted Grotesk for the interface and JetBrains Mono for telemetry and timestamps. Motion is limited to a page entrance, chart growth, a typing indicator and state transitions, and respects `prefers-reduced-motion`.
 
-See [`DESIGN.md`](DESIGN.md) for tokens and component notes. Custom Wazuh rules and `wazuh-logtest` lab tests live in [`wazuh/`](wazuh/README.md).
+See [`DESIGN.md`](DESIGN.md) for tokens and component notes. Custom Wazuh rules and `wazuh-logtest` lab tests live in [`wazuh/`](wazuh/README.md). Real-lab results are in [`docs/test-results.md`](docs/test-results.md) and local triage accuracy in [`docs/accuracy-report.md`](docs/accuracy-report.md).
+
+Remote AI calls redact secrets permanently and pseudonymize personal data (emails, IPs, usernames, hostnames) with reversible placeholders; remote verdicts are floored by the local engine so they cannot lower risk.
 
 ## Third-party
 

@@ -16,6 +16,7 @@ export function Login() {
   const from = (location.state as LoginLocationState | null)?.from || "/";
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
+  const [setupCode, setSetupCode] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -40,6 +41,10 @@ export function Login() {
     if (busy) return;
     setError(null);
     if (setupRequired) {
+      if (!setupCode.trim()) {
+        setError("Enter the one-time setup code printed in the Sable server console.");
+        return;
+      }
       if (password.length < 8) {
         setError("Use at least 8 characters for the password.");
         return;
@@ -51,7 +56,7 @@ export function Login() {
     }
     setBusy(true);
     try {
-      if (setupRequired) await setup(name.trim(), username.trim(), password);
+      if (setupRequired) await setup(name.trim(), username.trim(), password, setupCode.trim());
       else await login(username.trim(), password);
       navigate(from, { replace: true });
     } catch (err) {
@@ -75,7 +80,7 @@ export function Login() {
         <h1>{setupRequired ? "Create your analyst account" : "Sign in to Sable"}</h1>
         <p className="login-lead">
           {setupRequired
-            ? "This workspace has no accounts yet. Create the first admin account; approvals you make will be recorded under this name."
+            ? "This workspace has no accounts yet. Enter the one-time setup code from the Sable server console to create the first admin account; approvals will be recorded under your name."
             : "Sign in with your local Sable account. Approvals and rejections are recorded under your name."}
         </p>
         <form className="login-form" onSubmit={(event) => void onSubmit(event)}>
@@ -90,6 +95,22 @@ export function Login() {
                 autoComplete="name"
                 required
                 maxLength={80}
+              />
+            </label>
+          ) : null}
+          {setupRequired ? (
+            <label className="login-field">
+              <span>Setup code</span>
+              <input
+                type="text"
+                value={setupCode}
+                onChange={(event) => setSetupCode(event.target.value)}
+                placeholder="XXXX-XXXX-XX"
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                required
+                maxLength={64}
               />
             </label>
           ) : null}

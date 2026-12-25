@@ -122,3 +122,24 @@ export function clearSessionCookie(secure: boolean): string {
   if (secure) parts.push("Secure");
   return parts.join("; ");
 }
+
+/* --------------------------- first-run setup code ------------------------ */
+
+/** Human-friendly one-time setup code, e.g. K7QM-3XPD-9WRT. */
+export function generateSetupCode(): string {
+  const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  const bytes = randomBytes(10);
+  let raw = "";
+  for (let i = 0; i < 10; i += 1) raw += alphabet[bytes[i] % alphabet.length];
+  return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 10)}`;
+}
+
+export function hashSetupCode(code: string): string {
+  return createHash("sha256").update(code.trim().toUpperCase()).digest("hex");
+}
+
+export function verifySetupCode(code: string, expectedHash: string): boolean {
+  const actual = Buffer.from(hashSetupCode(code), "hex");
+  const expected = Buffer.from(expectedHash, "hex");
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}

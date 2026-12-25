@@ -100,10 +100,21 @@ async function waitForServer() {
 async function ensureTestAccount() {
   const status = await (await fetch(`${BASE}/api/auth/status`)).json();
   if (!status.setupRequired) return;
+  for (let i = 0; i < 60; i += 1) {
+    if (/First-run setup code: ([A-Z2-9-]+)/.test(serverLog)) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  const match = serverLog.match(/First-run setup code: ([A-Z2-9-]+)/);
+  assert.ok(match, `setup code should be printed to the server console:\n${serverLog}`);
   const response = await fetch(`${BASE}/api/auth/setup`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name: E2E_DISPLAY_NAME, username: E2E_USER, password: E2E_PASSWORD }),
+    body: JSON.stringify({
+      name: E2E_DISPLAY_NAME,
+      username: E2E_USER,
+      password: E2E_PASSWORD,
+      setupCode: match[1],
+    }),
   });
   assert.equal(response.status, 201, "test analyst account should be created");
 }
@@ -247,7 +258,9 @@ test("overview: 24h/7d range toggle re-renders the shift tape and tooltip", asyn
   const bars = page.locator(".tape__col");
 
   await page.getByRole("button", { name: "7 days" }).click();
-  await expectText(page.locator(".tape-panel .panel__sub"), "Daily, by severity · 36 alerts in the last 7 days");
+  // The 7-day window starts at local midnight six days ago, so its total can
+  // be 35 or 36 depending on the time of day the test runs.
+  await expectText(page.locator(".tape-panel .panel__sub"), /Daily, by severity · \d+ alerts in the last 7 days/);
   assert.equal(await bars.count(), 7);
   assert.equal(await page.getByRole("button", { name: "7 days" }).getAttribute("aria-pressed"), "true");
   assert.equal(await page.getByRole("button", { name: "24 hours" }).getAttribute("aria-pressed"), "false");

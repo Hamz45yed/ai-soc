@@ -133,10 +133,11 @@ describe("Wazuh live sync", () => {
       serveStatic: false,
     });
     await app.ready();
+    const setupCode = (app as unknown as { sableSetupCode?: string | null }).sableSetupCode;
     const setup = await app.inject({
       method: "POST",
       url: "/api/auth/setup",
-      payload: { name: "Maya Chen", username: "maya", password: "Sable-Test-Password-1" },
+      payload: { name: "Maya Chen", username: "maya", password: "Sable-Test-Password-1", setupCode },
     });
     const cookie = String(setup.headers["set-cookie"]).split(";")[0];
 

@@ -99,7 +99,7 @@ export interface DecisionResponse {
 export const api = {
   authStatus: (signal?: AbortSignal) => request<AuthStatusResponse>("/api/auth/status", { signal }),
 
-  setup: (payload: { name: string; username: string; password: string }) =>
+  setup: (payload: { name: string; username: string; password: string; setupCode: string }) =>
     request<{ user: MeResponse }>("/api/auth/setup", { method: "POST", body: JSON.stringify(payload) }),
 
   login: (payload: { username: string; password: string }) =>

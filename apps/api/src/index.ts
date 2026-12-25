@@ -39,6 +39,11 @@ try {
   console.log("  Sable API is running");
   console.log(`  Local:   http://localhost:${port}`);
   console.log(`  Wazuh:   ${wazuh.live ? "live adapter" : "demo feed (synthetic data)"}`);
+  const setupCode = (app as unknown as { sableSetupCode?: string | null }).sableSetupCode;
+  if (setupCode) {
+    console.log(`  First-run setup code: ${setupCode}`);
+    console.log("  Enter this one-time code on the login page to create the first admin account.");
+  }
   if (wazuh.live && wazuh.syncIntervalSeconds > 0) {
     autoSync = startAutoSync({
       intervalMs: wazuh.syncIntervalSeconds * 1000,

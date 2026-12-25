@@ -17,7 +17,9 @@ import {
   clearSessionCookie,
   createSession,
   DEFAULT_ROLE,
+  generateSetupCode,
   hashPassword,
+  hashSetupCode,
   parseCookies,
   resolveSessionUser,
   revokeSession,
@@ -25,7 +27,9 @@ import {
   sessionCookie,
   toMe,
   verifyPassword,
+  verifySetupCode,
 } from "./auth.js";
+import { LoginThrottle, resolveLoginThrottleOptions } from "./loginThrottle.js";
 import { createAiEngine, type AiEngine } from "./ai/engine.js";
 import { generateCopilotReply } from "./copilot.js";
 import { buildDashboard } from "./dashboard.js";
@@ -82,6 +86,7 @@ const SetupSchema = z.object({
     .max(40)
     .regex(/^[A-Za-z0-9._-]+$/, "Username may only contain letters, numbers, dots, dashes and underscores"),
   password: z.string().min(8).max(200),
+  setupCode: z.string().trim().min(1).max(64),
 });
 
 const LoginSchema = z.object({
@@ -160,6 +165,19 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     bodyLimit: 256 * 1024,
   });
 
+  // First-run setup code: generated once while no account exists, printed only
+  // to the server console, and required to create the first admin account.
+  let setupCodeHash: string | null = null;
+  let setupCodeConsumed = true;
+  let setupCodeForConsole: string | null = null;
+  if (store.countUsers() === 0) {
+    setupCodeForConsole = generateSetupCode();
+    setupCodeHash = hashSetupCode(setupCodeForConsole);
+    setupCodeConsumed = false;
+  }
+  (app as unknown as { sableSetupCode?: string | null }).sableSetupCode = setupCodeForConsole;
+  const loginThrottle = new LoginThrottle(resolveLoginThrottleOptions(env));
+
   // Everything under /api requires a signed-in user except health and the auth
   // endpoints themselves. Static files and the SPA shell stay public so the
   // login screen can load.
@@ -212,12 +230,38 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     if (store.countUsers() > 0) {
       throw new HttpError(409, "Setup has already been completed. Sign in instead.");
     }
+    const throttleKey = `setup|${request.ip}`;
+    const throttleState = loginThrottle.check(throttleKey);
+    if (throttleState.limited) {
+      reply.header("Retry-After", String(throttleState.retryAfterSeconds));
+      throw new HttpError(
+        429,
+        `Too many failed setup attempts. Try again in ${throttleState.retryAfterSeconds} seconds.`,
+      );
+    }
+    if (!setupCodeHash || setupCodeConsumed) {
+      throw new HttpError(409, "Setup is not available. Restart Sable to generate a new setup code.");
+    }
+    if (!verifySetupCode(body.setupCode, setupCodeHash)) {
+      const afterFailure = loginThrottle.recordFailure(throttleKey);
+      if (afterFailure.limited) {
+        reply.header("Retry-After", String(afterFailure.retryAfterSeconds));
+        throw new HttpError(
+          429,
+          `Too many failed setup attempts. Try again in ${afterFailure.retryAfterSeconds} seconds.`,
+        );
+      }
+      throw new HttpError(401, "Invalid setup code.");
+    }
     const user = store.createUser({
       username: body.username,
       displayName: body.name,
       role: DEFAULT_ROLE,
       passwordHash: hashPassword(body.password),
     });
+    setupCodeConsumed = true;
+    setupCodeHash = null;
+    loginThrottle.reset(throttleKey);
     const session = createSession(store, user.id, sessionTtlHours);
     reply.header("set-cookie", sessionCookie(session.token, session.maxAgeSeconds, secureCookies));
     return reply.code(201).send({ user: toMe(user) });
@@ -225,10 +269,28 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   app.post("/api/auth/login", async (request, reply) => {
     const body = parseInput(LoginSchema, request.body ?? {});
+    const throttleKey = `login|${request.ip}|${body.username.toLowerCase()}`;
+    const throttleState = loginThrottle.check(throttleKey);
+    if (throttleState.limited) {
+      reply.header("Retry-After", String(throttleState.retryAfterSeconds));
+      throw new HttpError(
+        429,
+        `Too many failed login attempts. Try again in ${throttleState.retryAfterSeconds} seconds.`,
+      );
+    }
     const row = store.getUserByUsername(body.username);
     if (!row || !verifyPassword(body.password, row.passwordHash)) {
+      const afterFailure = loginThrottle.recordFailure(throttleKey);
+      if (afterFailure.limited) {
+        reply.header("Retry-After", String(afterFailure.retryAfterSeconds));
+        throw new HttpError(
+          429,
+          `Too many failed login attempts. Try again in ${afterFailure.retryAfterSeconds} seconds.`,
+        );
+      }
       throw new HttpError(401, "Incorrect username or password.");
     }
+    loginThrottle.reset(throttleKey);
     const session = createSession(store, row.id, sessionTtlHours);
     reply.header("set-cookie", sessionCookie(session.token, session.maxAgeSeconds, secureCookies));
     return { user: toMe(row) };

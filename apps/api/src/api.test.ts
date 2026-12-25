@@ -26,10 +26,12 @@ describe("Sable API", () => {
       serveStatic: false,
     });
     await app.ready();
+    const setupCode = (app as unknown as { sableSetupCode?: string | null }).sableSetupCode;
+    expect(setupCode).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{2}$/);
     const setup = await app.inject({
       method: "POST",
       url: "/api/auth/setup",
-      payload: { name: "Maya Chen", username: "maya", password: "Sable-Test-Password-1" },
+      payload: { name: "Maya Chen", username: "maya", password: "Sable-Test-Password-1", setupCode },
     });
     expect(setup.statusCode).toBe(201);
     cookie = String(setup.headers["set-cookie"]).split(";")[0];
@@ -337,6 +339,64 @@ describe("Sable API", () => {
     expect(response.json().error).toBe("not_found");
   });
 
+  it("limits repeated failed logins after the configured attempts and unlocks after the lockout", async () => {
+    const db2 = openDatabase(":memory:");
+    seedDatabase(db2);
+    const app2 = await buildApp({
+      db: db2,
+      env: {
+        AI_PROVIDER: "local",
+        WAZUH_MODE: "demo",
+        SABLE_LOGIN_MAX_ATTEMPTS: "3",
+        SABLE_LOGIN_LOCKOUT_SECONDS: "1",
+      },
+      ai: createAiEngine({ AI_PROVIDER: "local" }),
+      seed: false,
+      serveStatic: false,
+    });
+    await app2.ready();
+    try {
+      const setupCode = (app2 as unknown as { sableSetupCode?: string | null }).sableSetupCode;
+      const setup = await app2.inject({
+        method: "POST",
+        url: "/api/auth/setup",
+        payload: { name: "Alex Rivera", username: "alex", password: "Strong-Password-1", setupCode },
+      });
+      expect(setup.statusCode).toBe(201);
+
+      const wrong = () =>
+        app2.inject({
+          method: "POST",
+          url: "/api/auth/login",
+          payload: { username: "alex", password: "wrong-password" },
+        });
+      expect((await wrong()).statusCode).toBe(401);
+      expect((await wrong()).statusCode).toBe(401);
+      const locked = await wrong();
+      expect(locked.statusCode).toBe(429);
+      expect(locked.headers["retry-after"]).toBeDefined();
+      expect(locked.json().message).toContain("Too many failed login attempts");
+
+      const duringLockout = await app2.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { username: "alex", password: "Strong-Password-1" },
+      });
+      expect(duringLockout.statusCode).toBe(429);
+
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      const unlocked = await app2.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { username: "ALEX", password: "Strong-Password-1" },
+      });
+      expect(unlocked.statusCode).toBe(200);
+    } finally {
+      await app2.close();
+      db2.close();
+    }
+  });
+
   it("requires login after setup and takes the approver from the signed-in user", async () => {
     const db2 = openDatabase(":memory:");
     seedDatabase(db2);
@@ -354,18 +414,34 @@ describe("Sable API", () => {
       expect((await app2.inject({ method: "GET", url: "/api/health" })).statusCode).toBe(200);
       const initial = (await app2.inject({ method: "GET", url: "/api/auth/status" })).json();
       expect(initial).toEqual({ setupRequired: true, authenticated: false, user: null });
+      const setupCode = (app2 as unknown as { sableSetupCode?: string | null }).sableSetupCode;
+      expect(setupCode).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{2}$/);
 
       const weak = await app2.inject({
         method: "POST",
         url: "/api/auth/setup",
-        payload: { name: "Alex Rivera", username: "alex", password: "short" },
+        payload: { name: "Alex Rivera", username: "alex", password: "short", setupCode },
       });
       expect(weak.statusCode).toBe(400);
+
+      const noCode = await app2.inject({
+        method: "POST",
+        url: "/api/auth/setup",
+        payload: { name: "Alex Rivera", username: "alex", password: "Strong-Password-1" },
+      });
+      expect(noCode.statusCode).toBe(400);
+      const badCode = await app2.inject({
+        method: "POST",
+        url: "/api/auth/setup",
+        payload: { name: "Alex Rivera", username: "alex", password: "Strong-Password-1", setupCode: "AAAA-BBBB-CC" },
+      });
+      expect(badCode.statusCode).toBe(401);
+      expect(badCode.json().message).toBe("Invalid setup code.");
 
       const setup = await app2.inject({
         method: "POST",
         url: "/api/auth/setup",
-        payload: { name: "Alex Rivera", username: "alex", password: "Strong-Password-1" },
+        payload: { name: "Alex Rivera", username: "alex", password: "Strong-Password-1", setupCode },
       });
       expect(setup.statusCode).toBe(201);
       expect(setup.json().user).toMatchObject({ username: "alex", name: "Alex Rivera", initials: "AR" });
@@ -378,7 +454,7 @@ describe("Sable API", () => {
       const second = await app2.inject({
         method: "POST",
         url: "/api/auth/setup",
-        payload: { name: "Someone Else", username: "other", password: "Another-Password-1" },
+        payload: { name: "Someone Else", username: "other", password: "Another-Password-1", setupCode },
       });
       expect(second.statusCode).toBe(409);
 
