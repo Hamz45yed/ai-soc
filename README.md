@@ -1,6 +1,6 @@
-﻿<img src="assets/icon.svg" width="64" height="64" alt="AI SOC project icon">
+<img src="assets/icon.svg" width="64" height="64" alt="AI SOC project icon">
 
-# AI SOC — Sable
+# AI SOC � Sable
 
 **An AI SOC analyst on top of Wazuh.** Sable ingests alerts, triages them with evidence, correlates related signals into investigations, explains its reasoning, and proposes response actions that a human approves before anything changes on a host.
 
@@ -90,7 +90,7 @@ The UI always states which mode is active: a **Demo data** pill in the top bar a
    WAZUH_TLS_REJECT_UNAUTHORIZED=true
    ```
 
-3. Restart the API and open **Wazuh → Sync now**.
+3. Restart the API and open **Wazuh ? Sync now**.
 
 What a live sync does:
 
@@ -103,7 +103,7 @@ What a live sync does:
 
 | Approved action | Live behavior |
 | --- | --- |
-| `block_ip` | If the target is an IPv4 address, waits for a connected agent, refuses addresses on the never-block list (manager, gateway, DNS, admin, loopback/link-local), and calls the Manager active-response API (`PUT /active-response?agents_list=<agent>`) with the IP in `alert.data.srcip` (not `arguments`). Linux/macOS agents use `WAZUH_AR_BLOCK_COMMAND` (default `firewall-drop`); Windows agents use `WAZUH_AR_WINDOWS_BLOCK_COMMAND` (default stock `netsh`). Manager `failed_items` or an offline agent marks the action failed. Domains and non-IPv4 indicators stay manual. |
+| `block_ip` | If the target is an IPv4 address, waits for a connected agent, refuses addresses on the never-block list (manager, gateway, DNS, admin, loopback/link-local), and calls the Manager active-response API (`PUT /active-response?agents_list=<agent>`) with the IP in `alert.data.srcip` (not `arguments`). Linux/macOS agents use `WAZUH_AR_BLOCK_COMMAND` (default `firewall-drop0`); Windows agents use `WAZUH_AR_WINDOWS_BLOCK_COMMAND` (default `netsh0`). Use the exact command names from `/var/ossec/etc/shared/ar.conf` (Wazuh 4.9.2 appends a numeric suffix such as `0`). Manager `failed_items` or an offline agent marks the action failed. Domains and non-IPv4 indicators stay manual. |
 | `isolate_host` | Stays a manual approval unless `WAZUH_AR_ISOLATE_COMMAND` names a custom active-response script configured in `ossec.conf`. |
 | Everything else | Recorded as an approved manual step for the analyst to complete in the console. |
 
@@ -138,35 +138,35 @@ No API key is required to explore the product.
 
 ```text
 .
-├─ apps/
-│  ├─ api/                  Fastify API, SQLite store, AI engine, Wazuh adapter
-│  │  ├─ src/
-│  │  │  ├─ ai/             local + remote triage, context builder, local copilot
-│  │  │  ├─ wazuh/          config, Indexer/Manager clients, parser, sync, status
-│  │  │  ├─ app.ts          HTTP routes and static web serving
-│  │  │  ├─ dashboard.ts    Shift brief aggregation
-│  │  │  ├─ actions.ts      Human-in-the-loop decisions + Wazuh active response
-│  │  │  ├─ copilot.ts      Remote/local copilot orchestration
-│  │  │  ├─ db.ts           Schema + typed store helpers
-│  │  │  ├─ seed-data.ts    Synthetic alerts, cases and agents
-│  │  │  └─ index.ts        Server entry point
-│  │  └─ data/              SQLite database (created at runtime, gitignored)
-│  └─ web/                  React + Vite front end
-│     ├─ src/
-│     │  ├─ components/     Shell, palette, badges, dialogs, shift tape, markdown
-│     │  ├─ pages/          Overview, Alerts, AlertDetail, Investigations, Copilot, Wazuh
-│     │  ├─ state/          Workspace + toast providers
-│     │  ├─ lib/            API client, formatting, hooks, icon maps
-│     │  └─ styles/         Design tokens + hand-written CSS
-│     └─ public/            Favicon
-├─ packages/shared/         Shared TypeScript domain types
-├─ scripts/                 Screenshot helper and Playwright end-to-end suite
-├─ docs/screenshots/        Product screenshots
-├─ .github/workflows/       CI: typecheck, unit tests, E2E suite, Docker build
-├─ DESIGN.md                Visual system and interaction notes
-├─ PRODUCT.md               Product truth and assumptions
-├─ Dockerfile / docker-compose.yml
-└─ .env.example
++- apps/
+�  +- api/                  Fastify API, SQLite store, AI engine, Wazuh adapter
+�  �  +- src/
+�  �  �  +- ai/             local + remote triage, context builder, local copilot
+�  �  �  +- wazuh/          config, Indexer/Manager clients, parser, sync, status
+�  �  �  +- app.ts          HTTP routes and static web serving
+�  �  �  +- dashboard.ts    Shift brief aggregation
+�  �  �  +- actions.ts      Human-in-the-loop decisions + Wazuh active response
+�  �  �  +- copilot.ts      Remote/local copilot orchestration
+�  �  �  +- db.ts           Schema + typed store helpers
+�  �  �  +- seed-data.ts    Synthetic alerts, cases and agents
+�  �  �  +- index.ts        Server entry point
+�  �  +- data/              SQLite database (created at runtime, gitignored)
+�  +- web/                  React + Vite front end
+�     +- src/
+�     �  +- components/     Shell, palette, badges, dialogs, shift tape, markdown
+�     �  +- pages/          Overview, Alerts, AlertDetail, Investigations, Copilot, Wazuh
+�     �  +- state/          Workspace + toast providers
+�     �  +- lib/            API client, formatting, hooks, icon maps
+�     �  +- styles/         Design tokens + hand-written CSS
+�     +- public/            Favicon
++- packages/shared/         Shared TypeScript domain types
++- scripts/                 Screenshot helper and Playwright end-to-end suite
++- docs/screenshots/        Product screenshots
++- .github/workflows/       CI: typecheck, unit tests, E2E suite, Docker build
++- DESIGN.md                Visual system and interaction notes
++- PRODUCT.md               Product truth and assumptions
++- Dockerfile / docker-compose.yml
++- .env.example
 ```
 
 ## API reference
@@ -205,11 +205,11 @@ All endpoints are JSON under `/api`. Errors return `{ "error": "...", "message":
 | `WAZUH_INDEXER_URL` / `_USER` / `_PASSWORD` | unset | Enables Indexer ingestion. |
 | `WAZUH_API_URL` / `_USER` / `_PASSWORD` | unset | Enables agent sync and active response. |
 | `WAZUH_TLS_REJECT_UNAUTHORIZED` | `true` | Set `false` only for a lab with self-signed certificates. |
-| `WAZUH_SYNC_LOOKBACK_HOURS` | `24` | Clamped 1–168. |
+| `WAZUH_SYNC_LOOKBACK_HOURS` | `24` | Clamped 1�168. |
 | `WAZUH_SYNC_LIMIT` | `25` | Page size, clamped 1-200. Live sync walks every page until complete. |
 | `WAZUH_SYNC_INTERVAL_SECONDS` | `300` | Live-mode auto-sync interval in seconds (min 30, `0` disables). |
-| `WAZUH_AR_BLOCK_COMMAND` | `firewall-drop` | Block command for Linux/macOS agents. Empty disables it for them. |
-| `WAZUH_AR_WINDOWS_BLOCK_COMMAND` | `netsh` | Stock Windows block command. |
+| `WAZUH_AR_BLOCK_COMMAND` | `firewall-drop0` | Block command for Linux/macOS agents. Empty disables it for them. |
+| `WAZUH_AR_WINDOWS_BLOCK_COMMAND` | `netsh0` | Stock Windows block command. |
 | `SABLE_NEVER_BLOCK_IPS` / `_MANAGER_IPS` / `_GATEWAY_IPS` / `_DNS_IPS` / `_ADMIN_IPS` | unset | Never-block list: comma-separated IPs or CIDRs. Loopback, link-local, multicast, local interface and DNS server addresses are always protected. |
 | `WAZUH_AR_ISOLATE_COMMAND` | unset | Custom active-response command for isolation; unset keeps it manual. |
 | `WAZUH_AR_TIMEOUT_SECONDS` | `600` | Timeout argument passed to active response. |
@@ -273,12 +273,12 @@ Run a subset with `node scripts/e2e.mjs --grep="alert detail"`. The GitHub Actio
 - **Live Wazuh has no built-in mock server in this repo.** Verify Indexer field names against your Wazuh version; the parser handles the standard `rule`, `agent`, `data`, `full_log` and `@timestamp` fields and falls back gracefully when optional fields are absent.
 - **Provider compatibility.** Remote mode expects an OpenAI-compatible `/chat/completions` endpoint. JSON-mode responses are validated and repaired by extracting the first JSON object; providers with very small context windows may need a smaller `WAZUH_SYNC_LIMIT`.
 - **No streaming copilot yet.** Answers arrive as a complete message after a typing indicator.
-- **Active response depends on your `ossec.conf`.** The default `firewall-drop` mapping assumes the stock command is configured. Test it in a lab before enabling `WAZUH_MODE=live` on production agents.
+- **Active response depends on your `ossec.conf`.** The default `firewall-drop0` / `netsh0` names must match an `<active-response>` entry in your manager `ossec.conf` (check `/var/ossec/etc/shared/ar.conf`) and the stock command must be configured. Test it in a lab before enabling `WAZUH_MODE=live` on production agents.
 - **Demo data is synthetic.** Every hostname, IP, user, case and alert is invented for exploration. See `PRODUCT.md` for the product assumptions this build was created under.
 
 ## Design
 
-Sable is designed as an operate-mode tool: a working SIEM first, expression second. The intent is a calm night-watch surface — deep pine ink, bone text, lamp amber for action and attention, iris reserved for Sable's AI contributions — with the signature **shift tape** on the overview and the **evidence rail** on alerts. Typography is Schibsted Grotesk for the interface and JetBrains Mono for telemetry and timestamps. Motion is limited to a page entrance, chart growth, a typing indicator and state transitions, and respects `prefers-reduced-motion`.
+Sable is designed as an operate-mode tool: a working SIEM first, expression second. The intent is a calm night-watch surface � deep pine ink, bone text, lamp amber for action and attention, iris reserved for Sable's AI contributions � with the signature **shift tape** on the overview and the **evidence rail** on alerts. Typography is Schibsted Grotesk for the interface and JetBrains Mono for telemetry and timestamps. Motion is limited to a page entrance, chart growth, a typing indicator and state transitions, and respects `prefers-reduced-motion`.
 
 See [`DESIGN.md`](DESIGN.md) for tokens and component notes. Custom Wazuh rules and `wazuh-logtest` lab tests live in [`wazuh/`](wazuh/README.md).
 

@@ -172,6 +172,18 @@ function hasGroupPart(features: Features, part: string): boolean {
   return false;
 }
 
+function accountFromCommand(command: string): string | null {
+  const tokens = command.trim().split(/\s+/).filter(Boolean);
+  const idx = tokens.findIndex((token) => /(?:^|\/)(?:useradd|adduser|usermod)$/.test(token));
+  if (idx === -1) return null;
+  for (const token of tokens.slice(idx + 1)) {
+    if (token.startsWith("-")) continue;
+    const clean = token.replace(/^['"]|['"]$/g, "");
+    if (/^[A-Za-z0-9._-]{2,32}$/.test(clean)) return clean;
+  }
+  return null;
+}
+
 const ENCODED_FLAGS = /(?:^|\s)[-/](?:enc|encodedcommand|e)\s+[A-Za-z0-9+/=]{8,}|frombase64string|\s-w(?:indowstyle)?\s+(?:hidden|1)\b|\s-nop\b.*\s-enc\b|downloadstring|invoke-expression|\biex\s*\(/i;
 const REMOTE_PIPE = /\b(?:curl|wget)\b[^\n]{0,400}\|\s*(?:sudo\s+)?(?:sh|bash|zsh|ksh|dash)\b/i;
 const POWERSHELL_IMAGE = /(?:^|[\\/])(?:powershell|pwsh)(?:\.exe)?$/i;
@@ -191,7 +203,11 @@ function decide(features: Features): Finding {
     has(features, "authentication_failed", "brute_force", "failed_login") ||
     (features.attempts ?? 0) >= 5 ||
     level >= 10;
-  if (successAuth && failedAuthBurst && (has(features, "sshd", "windows", "authentication", "syslog", "security") || features.attempts !== null)) {
+  if (
+    successAuth &&
+    failedAuthBurst &&
+    (has(features, "sshd", "ssh", "windows", "authentication", "syslog", "security") || features.attempts !== null)
+  ) {
     return {
       verdict: "true_positive",
       confidence: 93,
@@ -362,7 +378,7 @@ function decide(features: Features): Finding {
 
   // 9. New accounts and admin-group changes.
   if (has(features, "account_management", "user_creation", "admin_group_change")) {
-    const account = features.account ?? user;
+    const account = features.account ?? accountFromCommand(features.command);
     return {
       verdict: "suspicious",
       confidence: 72,

@@ -75,8 +75,8 @@ export function resolveWazuhConfig(env: Record<string, string | undefined> = pro
       return Math.max(30, Math.min(Math.round(n), 86_400));
     })(),
     activeResponse: {
-      blockCommand: (env.WAZUH_AR_BLOCK_COMMAND ?? "firewall-drop").trim() || null,
-      windowsBlockCommand: (env.WAZUH_AR_WINDOWS_BLOCK_COMMAND ?? "netsh").trim() || null,
+      blockCommand: (env.WAZUH_AR_BLOCK_COMMAND ?? "firewall-drop0").trim() || null,
+      windowsBlockCommand: (env.WAZUH_AR_WINDOWS_BLOCK_COMMAND ?? "netsh0").trim() || null,
       isolateCommand: str(env.WAZUH_AR_ISOLATE_COMMAND),
       timeoutSeconds: Math.max(30, Number(env.WAZUH_AR_TIMEOUT_SECONDS ?? 600) || 600),
     },

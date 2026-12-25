@@ -295,7 +295,9 @@ export class WazuhManagerClient {
     options: { srcip?: string; arguments?: string[] } = {},
     timeoutMs = 10_000,
   ): Promise<{ message: string; raw: unknown }> {
-    const body: Record<string, unknown> = { command, custom: false };
+    // Wazuh 4.9.x accepts command, alert and arguments here; `custom` is
+    // rejected by the Manager API as an invalid field.
+    const body: Record<string, unknown> = { command };
     if (options.srcip) body.alert = { data: { srcip: options.srcip } };
     if (options.arguments?.length) body.arguments = options.arguments;
 

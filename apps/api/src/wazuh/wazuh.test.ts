@@ -104,7 +104,7 @@ describe("Wazuh configuration", () => {
     const config = resolveWazuhConfig({});
     expect(config.live).toBe(false);
     expect(config.requestedMode).toBe("auto");
-    expect(config.activeResponse.blockCommand).toBe("firewall-drop");
+    expect(config.activeResponse.blockCommand).toBe("firewall-drop0");
   });
 
   it("switches to live mode in auto when the indexer is configured", () => {
@@ -125,11 +125,11 @@ describe("Wazuh configuration", () => {
   it("configures auto-sync and the Windows active-response command", () => {
     const config = resolveWazuhConfig({
       WAZUH_SYNC_INTERVAL_SECONDS: "60",
-      WAZUH_AR_WINDOWS_BLOCK_COMMAND: "netsh",
+      WAZUH_AR_WINDOWS_BLOCK_COMMAND: "netsh0",
     });
     expect(config.syncIntervalSeconds).toBe(60);
-    expect(config.activeResponse.windowsBlockCommand).toBe("netsh");
-    expect(config.activeResponse.blockCommand).toBe("firewall-drop");
+    expect(config.activeResponse.windowsBlockCommand).toBe("netsh0");
+    expect(config.activeResponse.blockCommand).toBe("firewall-drop0");
     expect(resolveWazuhConfig({}).syncIntervalSeconds).toBe(300);
     expect(resolveWazuhConfig({ WAZUH_SYNC_INTERVAL_SECONDS: "0" }).syncIntervalSeconds).toBe(0);
     expect(resolveWazuhConfig({ WAZUH_SYNC_INTERVAL_SECONDS: "1" }).syncIntervalSeconds).toBe(30);

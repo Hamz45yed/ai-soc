@@ -104,8 +104,7 @@ describe("response actions and active response safety", () => {
     expect(puts).toHaveLength(1);
     expect(puts[0].url).toBe("/active-response?agents_list=001");
     expect(puts[0].body).toEqual({
-      command: "firewall-drop",
-      custom: false,
+      command: "firewall-drop0",
       alert: { data: { srcip: "185.220.101.47" } },
     });
     expect(puts[0].body.arguments).toBeUndefined();
@@ -148,8 +147,7 @@ describe("response actions and active response safety", () => {
     expect(result.recommendation.status).toBe("executed");
     const put = manager.requests.find((request) => request.method === "PUT")!;
     expect(put.body).toEqual({
-      command: "netsh",
-      custom: false,
+      command: "netsh0",
       alert: { data: { srcip: "203.0.113.5" } },
     });
   });

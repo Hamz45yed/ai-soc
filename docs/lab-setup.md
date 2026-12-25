@@ -57,7 +57,15 @@ ip addr replace 10.99.0.5/32 dev lo
 systemctl start rsyslog ssh wazuh-agent
 ```
 
+## Active-response lab configuration
+
+- Wazuh 4.9.2 API command names come from `/var/ossec/etc/shared/ar.conf`; with this config they are **`firewall-drop0`** (Linux) and **`netsh0`** (Windows), while the executables are `firewall-drop` and `netsh.exe`.
+- To register them for API use without enabling automatic blocking, the lab manager `ossec.conf` has two `<active-response>` blocks with `<rules_id>999999</rules_id>` (a rule ID that can never match): one for `firewall-drop`, one for `netsh`.
+- Sable defaults were updated to `WAZUH_AR_BLOCK_COMMAND=firewall-drop0` and `WAZUH_AR_WINDOWS_BLOCK_COMMAND=netsh0`.
+
 ## Snapshots (clean, pre-attack)
+
+Note: these snapshots were taken before Part 2 attacks. They contain the original rule file without the 100821 `same_source_ip` fix and the stock manager config before the `<active-response>` lab blocks. To reuse them, restore, then reload current `wazuh/rules/*.xml` and add the two active-response blocks above.
 
 Stop WSL distros cleanly, then archives are kept outside the repo:
 

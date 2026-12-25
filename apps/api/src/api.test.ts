@@ -76,7 +76,17 @@ describe("Sable API", () => {
     const week = (await as({ method: "GET", url: "/api/dashboard?range=7d" })).json();
     expect(week.range).toBe("7d");
     expect(week.tape).toHaveLength(7);
-    expect(week.tape.reduce((sum: number, bucket: { total: number }) => sum + bucket.total, 0)).toBe(36);
+    // The 7-day tape starts at local midnight six days ago, so the expected
+    // count depends on the time of day the test runs.
+    const weekStart = Date.parse(week.tape[0].start);
+    const weekEnd = Date.parse(week.tape[6].end);
+    const seededInWeek = store
+      .listAlerts({ limit: 200, sort: "newest" })
+      .items.filter((item) => {
+        const t = Date.parse(item.timestamp);
+        return t >= weekStart && t < weekEnd;
+      }).length;
+    expect(week.tape.reduce((sum: number, bucket: { total: number }) => sum + bucket.total, 0)).toBe(seededInWeek);
   });
 
   it("filters and searches alerts, and returns full detail", async () => {

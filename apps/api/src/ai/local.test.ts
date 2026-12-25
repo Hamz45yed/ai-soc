@@ -246,6 +246,55 @@ describe("local triage engine", () => {
     expect(poisoned.verdict).toBe("true_positive");
   });
 
+  it("handles real Wazuh lab alert shapes: linux ssh group and sudo useradd account", () => {
+    const sshAlert = makeAlert({
+      title: "SSH authentication succeeded after recent password failures from the same source IP.",
+      severity: "critical",
+      ruleId: "100821",
+      ruleLevel: 12,
+      ruleGroups: ["linux", "sable", "authentication_success", "brute_force", "ssh"],
+      raw: {
+        rule: { id: "100821", level: 12, groups: ["linux", "sable", "authentication_success", "brute_force", "ssh"] },
+        data: { srcip: "10.99.0.5", dstuser: "sabletest", srcport: "33963" },
+      },
+    });
+    const sshResult = localTriage(sshAlert);
+    expect(sshResult.verdict).toBe("true_positive");
+    expect(sshResult.recommendations.find((rec) => rec.kind === "block_ip")?.target).toBe("10.99.0.5");
+    expect(sshResult.recommendations.find((rec) => rec.kind === "disable_user")?.target).toBe("sabletest");
+
+    const useradd = makeAlert({
+      title: "Linux user or group account changed with sudo: /usr/sbin/useradd -m sable_probe_823",
+      severity: "high",
+      ruleId: "100823",
+      ruleLevel: 10,
+      ruleGroups: ["linux", "sable", "account_management"],
+      raw: {
+        rule: { id: "100823", level: 10, groups: ["linux", "sable", "account_management"] },
+        data: { srcuser: "sabletest", dstuser: "root", command: "/usr/sbin/useradd -m sable_probe_823" },
+      },
+    });
+    const useraddResult = localTriage(useradd);
+    expect(useraddResult.verdict).toBe("suspicious");
+    expect(useraddResult.recommendations.find((rec) => rec.kind === "disable_user")?.target).toBe("sable_probe_823");
+    expect(useraddResult.recommendations.some((rec) => rec.target === "root")).toBe(false);
+
+    const visudo = makeAlert({
+      title: "Linux credential or sudoers file changed with sudo: /usr/sbin/visudo -c",
+      severity: "high",
+      ruleId: "100824",
+      ruleLevel: 11,
+      ruleGroups: ["linux", "sable", "account_management", "important_file_change"],
+      raw: {
+        rule: { id: "100824", level: 11, groups: ["linux", "sable", "account_management", "important_file_change"] },
+        data: { srcuser: "sabletest", dstuser: "root", command: "/usr/sbin/visudo -c" },
+      },
+    });
+    const visudoResult = localTriage(visudo);
+    expect(visudoResult.verdict).toBe("suspicious");
+    expect(visudoResult.recommendations.some((rec) => rec.kind === "disable_user")).toBe(false);
+  });
+
   it("detects IPv4 targets for active response", () => {
     expect(looksLikeIp("185.220.101.47")).toBe(true);
     expect(looksLikeIp("cdn-telemetry.xyz")).toBe(false);
